@@ -80,7 +80,7 @@ const MainContent = () => {
   const insets = useSafeAreaInsets();
   const userAgentProvider = new GoogleAuthUserAgentProvider();
 
-  const YTM_URL = ['https://', 'music.', 'youtube.', 'com'].join('');
+  const YTM_URL = ['https://', 'www.', 'youtube.', 'com'].join('');
 
   return (
     <View className="flex-1 bg-zinc-950" style={{paddingTop: insets.top}}>
@@ -142,7 +142,14 @@ const MainContent = () => {
             플레이어
           </Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => setCurrentTab('LIBRARY')} className="items-center p-4">
+
+        <TouchableOpacity
+          onPress={() => {
+            setCurrentTab('LIBRARY');
+            // 💡 보관함 진입 시, 컨트롤러에 주입된 일반 유튜브 보관함 강제 리다이렉트 실행
+            controllerRef.current?.navigateToLibrary();
+          }}
+          className="items-center p-4">
           <Text className={currentTab === 'LIBRARY' ? 'text-white font-bold' : 'text-zinc-500'}>
             보관함
           </Text>

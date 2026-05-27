@@ -11,6 +11,7 @@ export interface YoutubeController {
   prevTrack: () => void;
   playPlaylist: (playlistId: string) => void;
   reload: () => void;
+  navigateToLibrary: () => void;
 }
 
 interface HeadlessYoutubeCoreProps {
@@ -23,9 +24,10 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
   ({onTrackUpdate, onProfileUpdate, onLibraryUpdate}, ref) => {
     const webViewRef = useRef<WebView>(null);
 
+    // 💡 모든 주소에서 music을 완전히 제외하고 www 기본 유튜브 도메인으로 교체
     const sourceConfig = useMemo(
       () => ({
-        uri: ['https://', 'music.', 'youtube.', 'com'].join(''),
+        uri: ['https://', 'www.', 'youtube.', 'com'].join(''),
       }),
       [],
     );
@@ -34,14 +36,48 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
     const userAgentProvider = useMemo(() => new GoogleAuthUserAgentProvider(), []);
 
     useImperativeHandle(ref, () => ({
-      playPause: () => webViewRef.current?.postMessage(JSON.stringify({type: 'PLAY_PAUSE'})),
-      nextTrack: () => webViewRef.current?.postMessage(JSON.stringify({type: 'NEXT'})),
-      prevTrack: () => webViewRef.current?.postMessage(JSON.stringify({type: 'PREV'})),
-      playPlaylist: (playlistId: string) =>
-        webViewRef.current?.postMessage(
-          JSON.stringify({type: 'PLAY_PLAYLIST', payload: {playlistId}}),
-        ),
+      playPause: () => {
+        webViewRef.current?.injectJavaScript(`
+          (function() {
+            var video = document.querySelector('.video-stream');
+            if (video) {
+              if (video.paused) video.play();
+              else video.pause();
+            }
+          })();
+          true;
+        `);
+      },
+      nextTrack: () => {
+        webViewRef.current?.injectJavaScript(`
+          (function() {
+            var nextBtn = document.querySelector('.ytp-next-button');
+            if (nextBtn) nextBtn.click();
+          })();
+          true;
+        `);
+      },
+      prevTrack: () => {
+        webViewRef.current?.injectJavaScript(`
+          (function() {
+            window.history.back();
+          })();
+          true;
+        `);
+      },
+      // 💡 일반 유튜브의 재생목록 전체 재생 핸들러 적용
+      playPlaylist: (playlistId: string) => {
+        const playUrl = ['https://', 'www.', 'youtube.', 'com', '/playlist?list=', playlistId].join(
+          '',
+        );
+        webViewRef.current?.injectJavaScript(`window.location.href = '${playUrl}'; true;`);
+      },
       reload: () => webViewRef.current?.reload(),
+      // 💡 영원님이 성공하신 일반 유튜브 재생목록 전용 엔드포인트 피드로 강제 이동
+      navigateToLibrary: () => {
+        const libraryUrl = ['https://', 'www.', 'youtube.', 'com', '/feed/playlists'].join('');
+        webViewRef.current?.injectJavaScript(`window.location.href = '${libraryUrl}'; true;`);
+      },
     }));
 
     const handleMessage = (event: WebViewMessageEvent) => {
@@ -67,21 +103,15 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
           source={sourceConfig}
           userAgent={userAgentProvider.getDesktopUserAgent()}
           injectedJavaScript={injectedScript}
+          injectedJavaScriptForMainFrameOnly={true}
           onMessage={handleMessage}
           allowsInlineMediaPlayback={true}
           mediaPlaybackRequiresUserAction={false}
-          // 💡 무한 새로고침을 막는 3대 필수 보안/쿠키 설정입니다.
           sharedCookiesEnabled={true}
           thirdPartyCookiesEnabled={true}
           setSupportMultipleWindows={false}
           javaScriptEnabled={true}
           domStorageEnabled={true}
-          onNavigationStateChange={nav =>
-            console.log(
-              '🌐 https://www.collinsdictionary.com/dictionary/korean-english/%EC%9D%B4%EB%8F%99: ',
-              nav.url,
-            )
-          }
         />
       </View>
     );

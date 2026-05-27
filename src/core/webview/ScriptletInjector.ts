@@ -6,15 +6,19 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
   getObserverScript(): string {
     return `
       (function() {
+        if (window !== window.top) return;
+        if (window.__ytObserverInjected) return;
+        window.__ytObserverInjected = true;
+
         window.ReactNativeWebView.postMessage(JSON.stringify({ 
           type: 'DEBUG', 
-          payload: '🚀 스크립트 주입됨!' 
+          payload: '🚀 일반 YouTube 코어 스크립트 주입 완료!' 
         }));
 
         setInterval(function() {
           try {
-            // 💡 1. 방해물 자동 제거 (프리미엄 가입 유도 팝업 등)
-            var dialogs = document.querySelectorAll('tp-yt-paper-dialog, ytmusic-popup-container');
+            // 1. 방해물 자동 제거 (일반 유튜브 팝업 대응)
+            var dialogs = document.querySelectorAll('tp-yt-paper-dialog, ytmusic-popup-container, ytd-popup-container');
             for (var i = 0; i < dialogs.length; i++) {
                var dialog = dialogs[i];
                if (dialog && dialog.style.display !== 'none') {
@@ -23,19 +27,17 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
                }
             }
 
-            // 💡 2. 치명적 원인 감지: '로그인' 버튼이 존재한다면 쿠키 동기화가 안 된 것입니다.
+            // 2. 로그인 상태 검사
             var signInBtn = document.querySelector('a[href*="ServiceLogin"]');
             if (signInBtn) {
                window.ReactNativeWebView.postMessage(JSON.stringify({ 
                  type: 'DEBUG', 
-                 payload: '⚠️ [로그아웃 상태] 구글 보안 정책 또는 딜레이로 인해 로그인이 풀려있습니다.' 
+                 payload: '⚠️ [로그아웃 상태] 로그인이 풀려있습니다.' 
                }));
             } else {
-               // 💡 3. 끈질긴 프로필 탐색 (구글 프로필 이미지 전용 도메인 ggpht.com 스캔)
-               var profileImg = document.querySelector('ytmusic-settings-button img');
-               
+               // 3. 프로필 탐색 (유튜브 기본 아바타 버튼 대응)
+               var profileImg = document.querySelector('ytmusic-settings-button img, button#avatar-btn img');
                if (!profileImg) {
-                  // 특정 태그(settings-button)에 없더라도 페이지 전체의 이미지 중 구글 프로필 사진을 찾아냅니다.
                   var allImgs = document.querySelectorAll('img');
                   for (var k = 0; k < allImgs.length; k++) {
                      if (allImgs[k].src && allImgs[k].src.indexOf('ggpht.com') !== -1) {
@@ -44,53 +46,73 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
                      }
                   }
                }
-
                if (profileImg) {
                   window.ReactNativeWebView.postMessage(JSON.stringify({
                     type: 'PROFILE_UPDATE',
-                    payload: {
-                      name: profileImg.getAttribute('alt') || '내 계정',
-                      avatarUrl: profileImg.src
-                    }
+                    payload: { name: profileImg.getAttribute('alt') || '내 계정', avatarUrl: profileImg.src }
                   }));
                }
             }
 
-            // 💡 4. 플레이어 상태 파싱 (못 찾더라도 에러 내지 않고 스무스하게 넘어갑니다)
-            var playerBar = document.querySelector('ytmusic-player-bar');
-            if (playerBar) {
-              var titleEl = playerBar.querySelector('.title');
-              var artistEl = playerBar.querySelector('.byline');
-              var playBtn = document.querySelector('#play-pause-button');
-              
+            // 4. 플레이어 상태 파싱 (HTML5 비디오 스트림 직접 제어)
+            var videoTitleEl = document.querySelector('h1.ytd-watch-metadata, .title.ytmusic-player-bar');
+            if (videoTitleEl) {
+              var isPlayingBtn = document.querySelector('.video-stream');
               window.ReactNativeWebView.postMessage(JSON.stringify({
                 type: 'TRACK_UPDATE',
                 payload: {
-                  title: titleEl ? titleEl.textContent.trim() : '재생 대기 중',
-                  artist: artistEl ? artistEl.textContent.trim() : '',
-                  isPlaying: playBtn ? (playBtn.getAttribute('aria-label') === '일시중지' || playBtn.getAttribute('aria-label') === 'Pause') : false
+                  title: videoTitleEl.textContent.trim(),
+                  artist: document.querySelector('#owner-sub-count, .byline.ytmusic-player-bar')?.textContent.trim() || '',
+                  isPlaying: isPlayingBtn ? !isPlayingBtn.paused : false
                 }
               }));
             }
 
-            // 💡 5. 보관함(재생목록) 파싱
-            var playlistElements = document.querySelectorAll('ytmusic-two-row-item-renderer');
+            // 5. 보관함(재생목록) 끈질긴 하이브리드 파싱
             var playlists = [];
-            for (var j = 0; j < playlistElements.length; j++) {
-              var el = playlistElements[j];
-              var titleNode = el.querySelector('.title');
-              var linkNode = el.querySelector('a.yt-simple-endpoint');
-              var imgNode = el.querySelector('img');
-              
-              if (titleNode && linkNode && imgNode) {
-                var href = linkNode.getAttribute('href');
-                if (href && href.indexOf('list=') !== -1) {
-                  var listId = href.split('list=')[1].split('&')[0];
-                  playlists.push({
-                    id: listId,
-                    title: titleNode.textContent.trim(),
-                    thumbnailUrl: imgNode.src
-                  });
+            var seenIds = {};
+
+            var allLinks = document.querySelectorAll('a');
+            for (var j = 0; j < allLinks.length; j++) {
+              var href = allLinks[j].getAttribute('href');
+              if (href && href.indexOf('list=') !== -1) {
+                var listMatch = href.match(/[?&]list=([^&]+)/);
+                if (listMatch && listMatch[1]) {
+                  var listId = listMatch[1];
+                  
+                  if (seenIds[listId]) continue;
+
+                  var title = allLinks[j].getAttribute('aria-label') || allLinks[j].getAttribute('title') || allLinks[j].textContent.trim();
+                  if (!title) {
+                     var pTitle = allLinks[j].parentElement;
+                     var depthT = 0;
+                     while (pTitle && depthT < 3) {
+                        var tNode = pTitle.querySelector('#video-title, .title, [title]');
+                        if (tNode) title = tNode.getAttribute('title') || tNode.textContent.trim();
+                        if (title) break;
+                        pTitle = pTitle.parentElement;
+                        depthT++;
+                     }
+                  }
+
+                  var imgUrl = '';
+                  var pImg = allLinks[j].parentElement;
+                  var depthI = 0;
+                  while(pImg && depthI < 4) {
+                     var iNode = pImg.querySelector('img');
+                     if (iNode) { imgUrl = iNode.src || iNode.getAttribute('src'); if (imgUrl) break; }
+                     pImg = pImg.parentElement;
+                     depthI++;
+                  }
+
+                  if (title && title.trim() !== '') {
+                    seenIds[listId] = true;
+                    playlists.push({
+                      id: listId,
+                      title: title.replace(/\\n/g, '').trim(),
+                      thumbnailUrl: imgUrl || 'https://via.placeholder.com/150'
+                    });
+                  }
                 }
               }
             }
@@ -101,9 +123,7 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
                 payload: playlists
               }));
             }
-          } catch (e) {
-             // 에러 무시
-          }
+          } catch (e) {}
         }, 2000);
       })();
       true;
