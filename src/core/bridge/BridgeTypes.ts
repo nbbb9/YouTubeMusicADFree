@@ -1,11 +1,13 @@
-// 웹뷰에서 네이티브로 보내는 음악 정보 상태
+// 웹뷰 -> 네이티브 (상태 전달)
 export interface TrackState {
   title: string;
   artist: string;
   isPlaying: boolean;
 }
 
-// 메시지 타입 정의
 export type WebToNativeMessage =
   | {type: 'TRACK_UPDATE'; payload: TrackState}
   | {type: 'ERROR'; payload: string};
+
+// 네이티브 -> 웹뷰 (제어 명령) - 새로 추가됨!
+export type NativeToWebCommand = {type: 'PLAY_PAUSE'} | {type: 'NEXT'} | {type: 'PREV'};
