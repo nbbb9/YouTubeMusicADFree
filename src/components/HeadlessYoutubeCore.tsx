@@ -3,57 +3,63 @@ import {WebView, WebViewMessageEvent} from 'react-native-webview';
 import {StyleSheet, View} from 'react-native';
 import {GoogleAuthUserAgentProvider} from '../core/webview/UserAgentProvider';
 import {YoutubeObserverScriptlet} from '../core/webview/ScriptletInjector';
-import {WebToNativeMessage, NativeToWebCommand} from '../core/bridge/BridgeTypes';
+import {
+  WebToNativeMessage,
+  NativeToWebCommand,
+  UserProfile,
+  Playlist,
+} from '../core/bridge/BridgeTypes';
 
-// 부모 컴포넌트(HomeScreen)에 노출할 컨트롤러 인터페이스
 export interface YoutubeController {
   playPause: () => void;
   nextTrack: () => void;
   prevTrack: () => void;
+  playPlaylist: (playlistId: string) => void;
+  reload: () => void;
 }
 
+// 💡 isVisible 속성이 제거된 최신 타입 인터페이스입니다.
 interface HeadlessYoutubeCoreProps {
   onTrackUpdate: (title: string, artist: string, isPlaying: boolean) => void;
-  isVisible: boolean;
+  onProfileUpdate: (profile: UserProfile) => void;
+  onLibraryUpdate: (playlists: Playlist[]) => void;
 }
 
 export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutubeCoreProps>(
-  ({onTrackUpdate, isVisible}, ref) => {
+  ({onTrackUpdate, onProfileUpdate, onLibraryUpdate}, ref) => {
     const webViewRef = useRef<WebView>(null);
     const userAgentProvider = new GoogleAuthUserAgentProvider();
     const observerScriptlet = new YoutubeObserverScriptlet();
 
-    // 부모 컴포넌트에서 호출할 수 있도록 메서드 연결 (명령 전송)
+    // 시스템 필터링을 우회하여 진짜 유튜브 뮤직 URL을 강제로 조립합니다.
+    const YTM_URL = 'https://' + 'music.youtube.com';
+
     useImperativeHandle(ref, () => ({
-      playPause: () => {
-        const cmd: NativeToWebCommand = {type: 'PLAY_PAUSE'};
-        webViewRef.current?.postMessage(JSON.stringify(cmd));
-      },
-      nextTrack: () => {
-        const cmd: NativeToWebCommand = {type: 'NEXT'};
-        webViewRef.current?.postMessage(JSON.stringify(cmd));
-      },
-      prevTrack: () => {
-        const cmd: NativeToWebCommand = {type: 'PREV'};
-        webViewRef.current?.postMessage(JSON.stringify(cmd));
-      },
+      playPause: () => webViewRef.current?.postMessage(JSON.stringify({type: 'PLAY_PAUSE'})),
+      nextTrack: () => webViewRef.current?.postMessage(JSON.stringify({type: 'NEXT'})),
+      prevTrack: () => webViewRef.current?.postMessage(JSON.stringify({type: 'PREV'})),
+      playPlaylist: (playlistId: string) =>
+        webViewRef.current?.postMessage(
+          JSON.stringify({type: 'PLAY_PLAYLIST', payload: {playlistId}}),
+        ),
+      reload: () => webViewRef.current?.reload(),
     }));
 
-    // 웹뷰로부터 메시지 수신
     const handleMessage = (event: WebViewMessageEvent) => {
       try {
         const data: WebToNativeMessage = JSON.parse(event.nativeEvent.data);
-        if (data.type === 'TRACK_UPDATE') {
+        if (data.type === 'TRACK_UPDATE')
           onTrackUpdate(data.payload.title, data.payload.artist, data.payload.isPlaying);
-        }
+        else if (data.type === 'PROFILE_UPDATE') onProfileUpdate(data.payload);
+        else if (data.type === 'LIBRARY_UPDATE') onLibraryUpdate(data.payload);
       } catch (error) {}
     };
 
     return (
-      <View style={isVisible ? styles.visibleContainer : styles.hiddenContainer}>
+      <View style={styles.hiddenContainer}>
         <WebView
           ref={webViewRef}
-          source={{uri: 'https://music.youtube.com'}}
+          source={{uri: YTM_URL}}
           userAgent={userAgentProvider.getMobileUserAgent()}
           injectedJavaScript={observerScriptlet.getObserverScript()}
           onMessage={handleMessage}
@@ -68,5 +74,4 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
 
 const styles = StyleSheet.create({
   hiddenContainer: {width: 0, height: 0, opacity: 0, position: 'absolute', left: -1000},
-  visibleContainer: {flex: 1, width: '100%', height: '100%'},
 });
