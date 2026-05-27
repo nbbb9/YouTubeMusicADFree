@@ -1,28 +1,38 @@
 export interface IScriptletInjector {
-  getInitialInjectedJavaScript(): string;
+  getObserverScript(): string;
 }
 
-export class ThemeScriptletInjector implements IScriptletInjector {
-  /**
-   * 유튜브 뮤직 웹의 기본 상단바를 숨기고, 네이티브 앱처럼 보이도록
-   * 여백을 조정하는 CSS를 렌더링 초기에 주입합니다.
-   */
-  getInitialInjectedJavaScript(): string {
+export class YoutubeObserverScriptlet implements IScriptletInjector {
+  getObserverScript(): string {
     return `
       (function() {
+        // 불필요한 렌더링 리소스를 줄이기 위해 비디오 화면을 숨깁니다.
         var style = document.createElement('style');
-        style.type = 'text/css';
-        style.innerHTML = ' \
-          /* 웹 상단 네비게이션 바 숨기기 */ \
-          ytmusic-nav-bar { display: none !important; } \
-          /* 모바일 하단 플레이어 여백 확보 (네이티브 탭바 공간) */ \
-          ytmusic-player-bar { bottom: 80px !important; } \
-          /* 배경을 모던한 다크 톤으로 강제 지정 */ \
-          body { background-color: #09090b !important; } \
-        ';
+        style.innerHTML = 'video { display: none !important; }';
         document.head.appendChild(style);
-        
-        // 추가: 모바일 웹 강제 리다이렉트 방지 및 터치 최적화 로직 배치 가능
+
+        // 1초마다 유튜브 뮤직 하단 플레이어 바의 곡 정보를 파싱하여 네이티브로 전송합니다.
+        setInterval(function() {
+          try {
+            var titleEl = document.querySelector('ytmusic-player-bar .title');
+            var artistEl = document.querySelector('ytmusic-player-bar .byline');
+            var playButton = document.querySelector('#play-pause-button');
+            
+            var title = titleEl ? titleEl.textContent.trim() : '재생 대기 중';
+            var artist = artistEl ? artistEl.textContent.trim() : '';
+            // 재생 버튼의 상태(aria-label)를 통해 현재 재생 여부를 판단합니다.
+            var isPlaying = playButton ? playButton.getAttribute('aria-label') === '일시중지' || playButton.getAttribute('aria-label') === 'Pause' : false;
+
+            var message = {
+              type: 'TRACK_UPDATE',
+              payload: { title: title, artist: artist, isPlaying: isPlaying }
+            };
+            
+            window.ReactNativeWebView.postMessage(JSON.stringify(message));
+          } catch (e) {
+            // 파싱 에러 무시
+          }
+        }, 1000);
       })();
       true;
     `;
