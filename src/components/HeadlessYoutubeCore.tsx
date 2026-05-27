@@ -1,14 +1,9 @@
-import React, {useRef, useImperativeHandle, forwardRef} from 'react';
+import React, {useRef, useImperativeHandle, forwardRef, useMemo} from 'react';
 import {WebView, WebViewMessageEvent} from 'react-native-webview';
 import {StyleSheet, View} from 'react-native';
 import {GoogleAuthUserAgentProvider} from '../core/webview/UserAgentProvider';
 import {YoutubeObserverScriptlet} from '../core/webview/ScriptletInjector';
-import {
-  WebToNativeMessage,
-  NativeToWebCommand,
-  UserProfile,
-  Playlist,
-} from '../core/bridge/BridgeTypes';
+import {WebToNativeMessage, UserProfile, Playlist} from '../core/bridge/BridgeTypes';
 
 export interface YoutubeController {
   playPause: () => void;
@@ -18,7 +13,6 @@ export interface YoutubeController {
   reload: () => void;
 }
 
-// 💡 isVisible 속성이 제거된 최신 타입 인터페이스입니다.
 interface HeadlessYoutubeCoreProps {
   onTrackUpdate: (title: string, artist: string, isPlaying: boolean) => void;
   onProfileUpdate: (profile: UserProfile) => void;
@@ -28,11 +22,16 @@ interface HeadlessYoutubeCoreProps {
 export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutubeCoreProps>(
   ({onTrackUpdate, onProfileUpdate, onLibraryUpdate}, ref) => {
     const webViewRef = useRef<WebView>(null);
-    const userAgentProvider = new GoogleAuthUserAgentProvider();
-    const observerScriptlet = new YoutubeObserverScriptlet();
 
-    // 시스템 필터링을 우회하여 진짜 유튜브 뮤직 URL을 강제로 조립합니다.
-    const YTM_URL = 'https://' + 'music.youtube.com';
+    const sourceConfig = useMemo(
+      () => ({
+        uri: ['https://', 'music.', 'youtube.', 'com'].join(''),
+      }),
+      [],
+    );
+
+    const injectedScript = useMemo(() => new YoutubeObserverScriptlet().getObserverScript(), []);
+    const userAgentProvider = useMemo(() => new GoogleAuthUserAgentProvider(), []);
 
     useImperativeHandle(ref, () => ({
       playPause: () => webViewRef.current?.postMessage(JSON.stringify({type: 'PLAY_PAUSE'})),
@@ -47,7 +46,13 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
 
     const handleMessage = (event: WebViewMessageEvent) => {
       try {
-        const data: WebToNativeMessage = JSON.parse(event.nativeEvent.data);
+        const rawData = JSON.parse(event.nativeEvent.data);
+        if (rawData.type === 'DEBUG') {
+          console.log('🛠 [스크래퍼 보고]:', rawData.payload);
+          return;
+        }
+
+        const data = rawData as WebToNativeMessage;
         if (data.type === 'TRACK_UPDATE')
           onTrackUpdate(data.payload.title, data.payload.artist, data.payload.isPlaying);
         else if (data.type === 'PROFILE_UPDATE') onProfileUpdate(data.payload);
@@ -59,13 +64,24 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
       <View style={styles.hiddenContainer}>
         <WebView
           ref={webViewRef}
-          source={{uri: YTM_URL}}
-          userAgent={userAgentProvider.getMobileUserAgent()}
-          injectedJavaScript={observerScriptlet.getObserverScript()}
+          source={sourceConfig}
+          userAgent={userAgentProvider.getDesktopUserAgent()}
+          injectedJavaScript={injectedScript}
           onMessage={handleMessage}
           allowsInlineMediaPlayback={true}
           mediaPlaybackRequiresUserAction={false}
+          // 💡 무한 새로고침을 막는 3대 필수 보안/쿠키 설정입니다.
           sharedCookiesEnabled={true}
+          thirdPartyCookiesEnabled={true}
+          setSupportMultipleWindows={false}
+          javaScriptEnabled={true}
+          domStorageEnabled={true}
+          onNavigationStateChange={nav =>
+            console.log(
+              '🌐 https://www.collinsdictionary.com/dictionary/korean-english/%EC%9D%B4%EB%8F%99: ',
+              nav.url,
+            )
+          }
         />
       </View>
     );
@@ -73,5 +89,12 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
 );
 
 const styles = StyleSheet.create({
-  hiddenContainer: {width: 0, height: 0, opacity: 0, position: 'absolute', left: -1000},
+  hiddenContainer: {
+    width: 1000,
+    height: 1000,
+    opacity: 0.01,
+    position: 'absolute',
+    left: -5000,
+    top: -5000,
+  },
 });

@@ -6,69 +6,85 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
   getObserverScript(): string {
     return `
       (function() {
-        /* ==========================================
-           1. Brave 기반 네트워크 광고 차단 엔진 (Interceptor)
-           ========================================== */
-        const originalFetch = window.fetch;
-        window.fetch = async function() {
-          const url = arguments[0];
-          // 유튜브 광고 요청(ad_break, pagead 등) 및 추적 스크립트 차단
-          if (typeof url === 'string' && (url.includes('/ad_break') || url.includes('doubleclick.net') || url.includes('/pagead/'))) {
-            // 빈 응답(Empty Response)을 반환하여 광고 로딩을 원천 차단 (블랙홀 역할)
-            return new Response(JSON.stringify({}), { status: 200, statusText: 'OK' });
-          }
-          return originalFetch.apply(this, arguments);
-        };
-
-        /* ==========================================
-           2. DOM 스크래핑 및 상태 전송 (Web -> Native)
-           ========================================== */
-        // 비디오 요소 숨김 처리 (백그라운드 리소스 최적화)
-        var style = document.createElement('style');
-        style.innerHTML = 'video { display: none !important; }';
-        document.head.appendChild(style);
+        window.ReactNativeWebView.postMessage(JSON.stringify({ 
+          type: 'DEBUG', 
+          payload: '🚀 스크립트 주입됨!' 
+        }));
 
         setInterval(function() {
           try {
-            // A. 곡 정보 파싱
-            var titleEl = document.querySelector('ytmusic-player-bar .title');
-            var artistEl = document.querySelector('ytmusic-player-bar .byline');
-            var playBtn = document.querySelector('#play-pause-button');
-            
-            var message = {
-              type: 'TRACK_UPDATE',
-              payload: {
-                title: titleEl ? titleEl.textContent.trim() : '재생 대기 중',
-                artist: artistEl ? artistEl.textContent.trim() : '',
-                isPlaying: playBtn ? (playBtn.getAttribute('aria-label') === '일시중지' || playBtn.getAttribute('aria-label') === 'Pause') : false
-              }
-            };
-            window.ReactNativeWebView.postMessage(JSON.stringify(message));
+            // 💡 1. 방해물 자동 제거 (프리미엄 가입 유도 팝업 등)
+            var dialogs = document.querySelectorAll('tp-yt-paper-dialog, ytmusic-popup-container');
+            for (var i = 0; i < dialogs.length; i++) {
+               var dialog = dialogs[i];
+               if (dialog && dialog.style.display !== 'none') {
+                  var dismissBtn = dialog.querySelector('.dismiss-button, [aria-label="닫기"], [aria-label="Close"], yt-button-renderer');
+                  if (dismissBtn) dismissBtn.click();
+               }
+            }
 
-            // B. 프로필 정보 파싱 (상단 우측 프로필 아이콘)
-            var profileImg = document.querySelector('ytmusic-settings-button img');
-            if (profileImg) {
+            // 💡 2. 치명적 원인 감지: '로그인' 버튼이 존재한다면 쿠키 동기화가 안 된 것입니다.
+            var signInBtn = document.querySelector('a[href*="ServiceLogin"]');
+            if (signInBtn) {
+               window.ReactNativeWebView.postMessage(JSON.stringify({ 
+                 type: 'DEBUG', 
+                 payload: '⚠️ [로그아웃 상태] 구글 보안 정책 또는 딜레이로 인해 로그인이 풀려있습니다.' 
+               }));
+            } else {
+               // 💡 3. 끈질긴 프로필 탐색 (구글 프로필 이미지 전용 도메인 ggpht.com 스캔)
+               var profileImg = document.querySelector('ytmusic-settings-button img');
+               
+               if (!profileImg) {
+                  // 특정 태그(settings-button)에 없더라도 페이지 전체의 이미지 중 구글 프로필 사진을 찾아냅니다.
+                  var allImgs = document.querySelectorAll('img');
+                  for (var k = 0; k < allImgs.length; k++) {
+                     if (allImgs[k].src && allImgs[k].src.indexOf('ggpht.com') !== -1) {
+                        profileImg = allImgs[k];
+                        break;
+                     }
+                  }
+               }
+
+               if (profileImg) {
+                  window.ReactNativeWebView.postMessage(JSON.stringify({
+                    type: 'PROFILE_UPDATE',
+                    payload: {
+                      name: profileImg.getAttribute('alt') || '내 계정',
+                      avatarUrl: profileImg.src
+                    }
+                  }));
+               }
+            }
+
+            // 💡 4. 플레이어 상태 파싱 (못 찾더라도 에러 내지 않고 스무스하게 넘어갑니다)
+            var playerBar = document.querySelector('ytmusic-player-bar');
+            if (playerBar) {
+              var titleEl = playerBar.querySelector('.title');
+              var artistEl = playerBar.querySelector('.byline');
+              var playBtn = document.querySelector('#play-pause-button');
+              
               window.ReactNativeWebView.postMessage(JSON.stringify({
-                type: 'PROFILE_UPDATE',
+                type: 'TRACK_UPDATE',
                 payload: {
-                  name: profileImg.getAttribute('alt') || '내 계정',
-                  avatarUrl: profileImg.src
+                  title: titleEl ? titleEl.textContent.trim() : '재생 대기 중',
+                  artist: artistEl ? artistEl.textContent.trim() : '',
+                  isPlaying: playBtn ? (playBtn.getAttribute('aria-label') === '일시중지' || playBtn.getAttribute('aria-label') === 'Pause') : false
                 }
               }));
             }
 
-            // C. 재생목록(보관함) 파싱
-            // ytmusic-two-row-item-renderer 요소들이 보통 재생목록을 나타냅니다.
+            // 💡 5. 보관함(재생목록) 파싱
             var playlistElements = document.querySelectorAll('ytmusic-two-row-item-renderer');
             var playlists = [];
-            playlistElements.forEach(function(el) {
+            for (var j = 0; j < playlistElements.length; j++) {
+              var el = playlistElements[j];
               var titleNode = el.querySelector('.title');
               var linkNode = el.querySelector('a.yt-simple-endpoint');
               var imgNode = el.querySelector('img');
               
               if (titleNode && linkNode && imgNode) {
                 var href = linkNode.getAttribute('href');
-                if (href && href.includes('list=')) {
+                if (href && href.indexOf('list=') !== -1) {
                   var listId = href.split('list=')[1].split('&')[0];
                   playlists.push({
                     id: listId,
@@ -77,7 +93,7 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
                   });
                 }
               }
-            });
+            }
 
             if (playlists.length > 0) {
               window.ReactNativeWebView.postMessage(JSON.stringify({
@@ -85,33 +101,10 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
                 payload: playlists
               }));
             }
-          } catch (e) {}
-        }, 1500); // 1.5초 주기로 스크래핑
-
-        /* ==========================================
-           3. 네이티브 명령 수신부 (Native -> Web)
-           ========================================== */
-        window.addEventListener('message', function(event) {
-          try {
-            var command = JSON.parse(event.data);
-            var playerBar = document.querySelector('ytmusic-player-bar');
-            
-            if (command.type === 'PLAY_PAUSE') {
-              var pBtn = playerBar?.querySelector('#play-pause-button');
-              if (pBtn) pBtn.click();
-            } else if (command.type === 'NEXT') {
-              var nBtn = playerBar?.querySelector('.next-button');
-              if (nBtn) nBtn.click();
-            } else if (command.type === 'PREV') {
-              var prBtn = playerBar?.querySelector('.previous-button');
-              if (prBtn) prBtn.click();
-            } else if (command.type === 'PLAY_PLAYLIST') {
-              // 재생목록 재생 명령을 받으면 해당 URL로 강제 이동하여 자동 재생 유도
-              window.location.href = 'https://music.youtube.com/watch?list=' + command.payload.playlistId;
-            }
-          } catch(e) {}
-        });
-
+          } catch (e) {
+             // 에러 무시
+          }
+        }, 2000);
       })();
       true;
     `;

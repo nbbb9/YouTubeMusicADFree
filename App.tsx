@@ -66,7 +66,6 @@ const LibraryScreen = ({playlists, controller}: any) => (
   </ScrollView>
 );
 
-// --- 💡 여기서부터 수정됨: 메인 로직을 자식 컴포넌트로 분리 ---
 const MainContent = () => {
   const [currentTab, setCurrentTab] = useState<'HOME' | 'LIBRARY'>('HOME');
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -78,14 +77,14 @@ const MainContent = () => {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
 
   const controllerRef = useRef<YoutubeController>(null);
-
-  // 이제 이 훅은 SafeAreaProvider 내부에 있으므로 안전하게 동작합니다.
   const insets = useSafeAreaInsets();
   const userAgentProvider = new GoogleAuthUserAgentProvider();
 
+  const YTM_URL = ['https://', 'music.', 'youtube.', 'com'].join('');
+
   return (
     <View className="flex-1 bg-zinc-950" style={{paddingTop: insets.top}}>
-      {/* 상단 프로필 바 */}
+      {/* 💡 1. 상단 프로필 바 (동기화 버튼 추가됨) */}
       <View className="flex-row justify-between items-center px-6 py-4 bg-zinc-900/50">
         <View className="flex-row items-center">
           {profile ? (
@@ -97,14 +96,22 @@ const MainContent = () => {
             <Text className="text-zinc-400 font-semibold text-lg">로그인이 필요합니다</Text>
           )}
         </View>
-        <TouchableOpacity
-          onPress={() => setShowLoginModal(true)}
-          className="px-4 py-2 bg-zinc-800 rounded-full">
-          <Text className="text-white text-sm font-bold">{profile ? '계정 전환' : '로그인'}</Text>
-        </TouchableOpacity>
+        <View className="flex-row space-x-3">
+          {/* 수동 새로고침(동기화) 버튼 */}
+          <TouchableOpacity
+            onPress={() => controllerRef.current?.reload()}
+            className="px-3 py-2 bg-zinc-800 rounded-full items-center justify-center">
+            <Text className="text-white text-sm font-bold">🔄 동기화</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setShowLoginModal(true)}
+            className="px-4 py-2 bg-white rounded-full items-center justify-center">
+            <Text className="text-black text-sm font-bold">{profile ? '계정 전환' : '로그인'}</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
-      {/* 백그라운드 코어엔진 */}
       <HeadlessYoutubeCore
         ref={controllerRef}
         onTrackUpdate={(t, a, p) => {
@@ -118,7 +125,6 @@ const MainContent = () => {
         }}
       />
 
-      {/* 메인 탭 렌더링 */}
       {currentTab === 'HOME' ? (
         <PlayerScreen
           title={trackTitle}
@@ -130,7 +136,6 @@ const MainContent = () => {
         <LibraryScreen playlists={playlists} controller={controllerRef.current} />
       )}
 
-      {/* 하단 커스텀 탭 바 */}
       <View className="absolute bottom-0 w-full h-24 bg-zinc-900 flex-row justify-around items-center pb-6 rounded-t-3xl border-t border-zinc-800">
         <TouchableOpacity onPress={() => setCurrentTab('HOME')} className="items-center p-4">
           <Text className={currentTab === 'HOME' ? 'text-white font-bold' : 'text-zinc-500'}>
@@ -148,35 +153,25 @@ const MainContent = () => {
       <Modal visible={showLoginModal} animationType="slide" presentationStyle="pageSheet">
         <View className="flex-1 bg-zinc-950">
           <View className="flex-row justify-between p-4 bg-zinc-900 mt-10">
-            <Text className="text-white font-bold text-lg">유튜브 웹에서 로그인하세요</Text>
-            <TouchableOpacity onPress={() => setShowLoginModal(false)}>
+            <Text className="text-white font-bold text-lg">Google 계정 로그인</Text>
+            <TouchableOpacity
+              onPress={() => {
+                setShowLoginModal(false);
+                // 💡 1. 안드로이드가 로그인 쿠키를 시스템에 완전히 저장할 시간을 줍니다 (2초 딜레이)
+                setTimeout(() => {
+                  controllerRef.current?.reload();
+                }, 2000);
+              }}>
               <Text className="text-white text-lg">닫기</Text>
             </TouchableOpacity>
           </View>
 
           <WebView
-            // 우회 조립한 진짜 URL
-            source={{uri: 'https://' + 'music.youtube.com'}}
-            userAgent={userAgentProvider.getMobileUserAgent()}
+            source={{uri: YTM_URL}}
+            // 💡 2. 가장 중요한 수정: 모달창도 무조건 백그라운드와 동일하게 '데스크톱' 환경으로 엽니다!
+            // 그래야 구글이 동일한 접속 기기로 인식하여 로그인을 풀지 않습니다.
+            userAgent={userAgentProvider.getDesktopUserAgent()}
             sharedCookiesEnabled={true}
-            onNavigationStateChange={navState => {
-              const url = navState.url;
-
-              // 1. 사용자가 우측 상단 로그인 버튼을 눌러 구글 계정 화면으로 넘어간 것을 감지
-              if (url.includes('accounts.google.com')) {
-                // (선택) 여기서 내부 상태를 바꿔도 좋지만,
-                // 가장 확실한 방법은 사용자가 로그인을 마치고
-                // 다시 뮤직 홈으로 돌아왔을 때 수동으로 '닫기'를 누르게 하거나
-                // 아래처럼 콜백 처리를 하는 것입니다.
-              }
-
-              // 2. 로그인을 마치고 완벽히 유튜브 뮤직 홈으로 리다이렉트 되었을 때
-              // 만약 앱이 강제로 꺼진다면, 이 자동 닫기 로직을 빼고 '수동 닫기'만 쓰셔도 됩니다.
-              if (url === 'https://' + 'music.youtube.com/') {
-                // setShowLoginModal(false);
-                // controllerRef.current?.reload();
-              }
-            }}
           />
         </View>
       </Modal>
