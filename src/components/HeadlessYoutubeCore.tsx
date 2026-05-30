@@ -24,7 +24,6 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
   ({onTrackUpdate, onProfileUpdate, onLibraryUpdate}, ref) => {
     const webViewRef = useRef<WebView>(null);
 
-    // 💡 수정 전 (www) -> 수정 후 (music)
     const sourceConfig = useMemo(
       () => ({
         uri: ['https://', 'music.', 'youtube.', 'com'].join(''),
@@ -37,9 +36,13 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
 
     useImperativeHandle(ref, () => ({
       playPause: () => {
-        webViewRef.current?.injectJavaScript(
-          `(function(){ var btn = document.querySelector('#play-pause-button'); if(btn) btn.click(); })(); true;`,
-        );
+        webViewRef.current?.injectJavaScript(`
+          (function(){ 
+            var video = document.querySelector('video');
+            if (video) { if (video.paused) video.play(); else video.pause(); }
+            else { var btn = document.querySelector('#play-pause-button'); if(btn) btn.click(); }
+          })(); true;
+        `);
       },
       nextTrack: () => {
         webViewRef.current?.injectJavaScript(
@@ -51,55 +54,51 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
           `(function(){ var btn = document.querySelector('.previous-button'); if(btn) btn.click(); })(); true;`,
         );
       },
-      // 💡 핵심 수정: 강제 새로고침(window.location.href)을 폐기하고,
-      // 가짜 버튼을 만들어 가상 마우스로 클릭(SPA 라우팅)하여 재생 화면으로 부드럽게 미끄러져 들어갑니다.
+
+      // 💡 핵심 픽스: DOM 탐색을 폐기하고, SPA 라우터 하이재킹으로 플레이어 화면에 다이렉트 진입합니다.
       playPlaylist: (playlistId: string) => {
+        console.log('📱 [앱 -> 웹뷰] 재생 명령 호출됨! Playlist ID:', playlistId);
+
         webViewRef.current?.injectJavaScript(`
           (function() {
-            // 가상 마우스 이벤트 생성기
-            function simulateRealClick(el) {
-              if(!el) return false;
-              el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-              return true;
-            }
+            var isMix = ('${playlistId}'.indexOf('RD') === 0 && '${playlistId}'.length >= 13);
+            var routePath = isMix
+                ? '/watch?v=' + '${playlistId}'.substring(2, 13) + '&list=' + '${playlistId}'
+                : '/watch?list=' + '${playlistId}'; // 일반 목록도 /watch 로 직행하여 큐 로드
 
-            // 1. 투명한 가짜 a 태그 생성 (경로는 반드시 /watch?list= 이어야 즉시 재생됩니다)
+            // 완벽한 규격의 가짜 링크를 생성하여 유튜브 라우터를 속입니다. (새로고침 방지)
             var tempLink = document.createElement('a');
-            tempLink.href = '/watch?list=${playlistId}';
+            tempLink.className = 'yt-simple-endpoint'; 
+            tempLink.href = routePath;
             tempLink.style.display = 'none';
             document.body.appendChild(tempLink);
             
-            // 2. 가상 마우스로 클릭하여 SPA 라우터 속이기
-            simulateRealClick(tempLink);
+            var clickEvent = new MouseEvent('click', { bubbles: true, cancelable: true, view: window });
+            tempLink.dispatchEvent(clickEvent);
             
-            // 3. 흔적 지우기
-            setTimeout(function() {
-              if (tempLink.parentNode) tempLink.parentNode.removeChild(tempLink);
-            }, 100);
+            setTimeout(function() { tempLink.remove(); }, 100);
+            window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'DEBUG', payload: '🚀 [SPA 하이재킹] 플레이어 다이렉트 진입: ' + routePath }));
           })();
           true;
         `);
       },
+
       reload: () => webViewRef.current?.reload(),
 
-      // 💡 핵심 수정: 강제 새로고침(URL 변경) 대신 SPA 라우팅을 위한 가상 마우스 클릭 방식 사용
+      // 보관함 이동 탭 역시 새로고침 없이 부드럽게 SPA로 이동합니다.
       navigateToLibrary: () => {
         webViewRef.current?.injectJavaScript(`
           (function() {
-            function simulateRealClick(el) {
-              if(!el) return false;
-              el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-              return true;
-            }
-
-            var libBtn = document.querySelector('a[href*="/library/playlists"], a[href*="/library"]');
-            if (libBtn) {
-              simulateRealClick(libBtn);
-            } else {
-              // 버튼이 없다면(프리미엄 창에 갇혔다면) 로고를 먼저 눌러 탈출을 시도합니다.
-              var logoBtn = document.querySelector('a[href="/"]');
-              if (logoBtn) simulateRealClick(logoBtn);
-            }
+            var tempLink = document.createElement('a');
+            tempLink.className = 'yt-simple-endpoint';
+            tempLink.href = '/library/playlists';
+            tempLink.style.display = 'none';
+            document.body.appendChild(tempLink);
+            
+            var clickEvent = new MouseEvent('click', { bubbles: true, cancelable: true, view: window });
+            tempLink.dispatchEvent(clickEvent);
+            
+            setTimeout(function() { tempLink.remove(); }, 100);
           })();
           true;
         `);
