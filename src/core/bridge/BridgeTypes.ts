@@ -1,4 +1,3 @@
-// --- 상태 (Web -> Native) ---
 export interface TrackState {
   title: string;
   artist: string;
@@ -22,7 +21,6 @@ export type WebToNativeMessage =
   | {type: 'LIBRARY_UPDATE'; payload: Playlist[]}
   | {type: 'ERROR'; payload: string};
 
-// --- 제어 명령 (Native -> Web) ---
 export type NativeToWebCommand =
   | {type: 'PLAY_PAUSE'}
   | {type: 'NEXT'}

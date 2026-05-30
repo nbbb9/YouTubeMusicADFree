@@ -8,13 +8,12 @@ export const HomeScreen = () => {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [showWebCore, setShowWebCore] = useState<boolean>(true);
 
-  // 컨트롤러 Ref 생성
   const playerControllerRef = useRef<YoutubeController>(null);
 
   return (
     <View className="flex-1 bg-zinc-950 px-6 py-12 justify-between">
       <HeadlessYoutubeCore
-        ref={playerControllerRef} // Ref 연결
+        ref={playerControllerRef}
         isVisible={showWebCore}
         onTrackUpdate={(newTitle, newArtist, currentPlayingState) => {
           setTitle(newTitle);

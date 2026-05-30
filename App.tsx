@@ -7,10 +7,8 @@ import {HeadlessYoutubeCore, YoutubeController} from './src/components/HeadlessY
 import {UserProfile, Playlist} from './src/core/bridge/BridgeTypes';
 import {GoogleAuthUserAgentProvider} from './src/core/webview/UserAgentProvider';
 
-// --- 화면 컴포넌트 1: 홈 플레이어 ---
 const PlayerScreen = ({title, artist, isPlaying, coverUrl, controller}: any) => (
   <View className="flex-1 items-center justify-center">
-    {/* 💡 수정된 부분: 이제 coverUrl이 있으면 이미지를 띄우고, 없으면 회색 박스를 띄웁니다 */}
     {coverUrl ? (
       <Image
         source={{uri: coverUrl}}
@@ -46,7 +44,6 @@ const PlayerScreen = ({title, artist, isPlaying, coverUrl, controller}: any) => 
   </View>
 );
 
-// --- 화면 컴포넌트 2: 보관함 (재생목록) ---
 const LibraryScreen = ({playlists, controller}: any) => (
   <ScrollView className="flex-1 px-4 pt-4 mb-24">
     <Text className="text-white text-2xl font-bold mb-6">내 보관함</Text>
@@ -80,7 +77,7 @@ const MainContent = () => {
   const [trackTitle, setTrackTitle] = useState('재생 대기 중');
   const [trackArtist, setTrackArtist] = useState('');
   const [isPlaying, setIsPlaying] = useState(false);
-  const [trackCover, setTrackCover] = useState(''); // 💡 앨범 아트 상태 추가
+  const [trackCover, setTrackCover] = useState('');
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
 
@@ -113,7 +110,7 @@ const MainContent = () => {
           setTrackTitle(t);
           setTrackArtist(a);
           setIsPlaying(p);
-          if (c) setTrackCover(c); // 💡 이미지 주소 업데이트
+          if (c) setTrackCover(c);
         }}
         onProfileUpdate={p => setProfile(p)}
         onLibraryUpdate={pList => setPlaylists(pList)}
@@ -124,7 +121,7 @@ const MainContent = () => {
           title={trackTitle}
           artist={trackArtist}
           isPlaying={isPlaying}
-          coverUrl={trackCover} // 💡 앨범 아트 전달
+          coverUrl={trackCover}
           controller={controllerRef.current}
         />
       ) : (

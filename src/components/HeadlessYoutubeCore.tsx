@@ -15,7 +15,6 @@ export interface YoutubeController {
 }
 
 interface HeadlessYoutubeCoreProps {
-  // coverUrl 파라미터 추가!
   onTrackUpdate: (title: string, artist: string, isPlaying: boolean, coverUrl: string) => void;
   onProfileUpdate: (profile: UserProfile) => void;
   onLibraryUpdate: (playlists: Playlist[]) => void;
@@ -56,7 +55,6 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
         );
       },
 
-      // 💡 핵심 픽스: DOM 탐색을 폐기하고, SPA 라우터 하이재킹으로 플레이어 화면에 다이렉트 진입합니다.
       playPlaylist: (playlistId: string) => {
         console.log('📱 [앱 -> 웹뷰] 재생 명령 호출됨! Playlist ID:', playlistId);
 
@@ -86,7 +84,6 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
 
       reload: () => webViewRef.current?.reload(),
 
-      // 보관함 이동 탭 역시 새로고침 없이 부드럽게 SPA로 이동합니다.
       navigateToLibrary: () => {
         webViewRef.current?.injectJavaScript(`
           (function() {
@@ -115,13 +112,15 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
         }
 
         const data = rawData as WebToNativeMessage;
-        if (data.type === 'TRACK_UPDATE')
+        if (data.type === 'TRACK_UPDATE'){
+          console.log('데이터 :', data.payload);
           onTrackUpdate(
             data.payload.title,
             data.payload.artist,
             data.payload.isPlaying,
             data.payload.coverUrl,
           );
+        }
         else if (data.type === 'PROFILE_UPDATE') onProfileUpdate(data.payload);
         else if (data.type === 'LIBRARY_UPDATE') onLibraryUpdate(data.payload);
       } catch (error) {}

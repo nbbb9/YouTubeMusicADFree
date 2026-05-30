@@ -14,7 +14,6 @@ export const YoutubeWebPlayer = () => {
     <View className="flex-1 bg-zinc-950">
       <WebView
         ref={webViewRef}
-        // 정확한 유튜브 뮤직 공식 URL
         source={{uri: 'https://music.youtube.com'}}
         userAgent={userAgentProvider.getMobileUserAgent()}
         injectedJavaScript={scriptletInjector.getInitialInjectedJavaScript()}
