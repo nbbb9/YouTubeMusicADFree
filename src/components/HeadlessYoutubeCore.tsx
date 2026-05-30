@@ -15,7 +15,8 @@ export interface YoutubeController {
 }
 
 interface HeadlessYoutubeCoreProps {
-  onTrackUpdate: (title: string, artist: string, isPlaying: boolean) => void;
+  // coverUrl 파라미터 추가!
+  onTrackUpdate: (title: string, artist: string, isPlaying: boolean, coverUrl: string) => void;
   onProfileUpdate: (profile: UserProfile) => void;
   onLibraryUpdate: (playlists: Playlist[]) => void;
 }
@@ -115,7 +116,12 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
 
         const data = rawData as WebToNativeMessage;
         if (data.type === 'TRACK_UPDATE')
-          onTrackUpdate(data.payload.title, data.payload.artist, data.payload.isPlaying);
+          onTrackUpdate(
+            data.payload.title,
+            data.payload.artist,
+            data.payload.isPlaying,
+            data.payload.coverUrl,
+          );
         else if (data.type === 'PROFILE_UPDATE') onProfileUpdate(data.payload);
         else if (data.type === 'LIBRARY_UPDATE') onLibraryUpdate(data.payload);
       } catch (error) {}

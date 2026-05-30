@@ -84,12 +84,12 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'PROFILE_UPDATE', payload: { name: profileImg.getAttribute('alt') || '내 계정', avatarUrl: profileImg.src } }));
             }
 
-            // 💡 5. 플레이어 상태 파싱 (껍데기 의존성 완전 제거, 글로벌 파싱)
+                        // 💡 5. 플레이어 상태 파싱 (앨범 이미지 고화질 추출 추가)
             var parsedTitle = '재생 대기 중';
             var parsedArtist = '';
+            var parsedCover = ''; // 앨범 아트 URL 변수 추가
             var isPlayingState = false;
 
-            // 5-1. 정확한 재생 상태 감지
             var vEl = document.querySelector('video');
             if (vEl) {
                 isPlayingState = !vEl.paused && vEl.currentTime > 0;
@@ -98,33 +98,36 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
                 if (pBtn) isPlayingState = (pBtn.getAttribute('aria-label') === '일시중지' || pBtn.getAttribute('aria-label') === 'Pause');
             }
 
-            // 5-2. 제목 강제 추출 (태그가 없으면 브라우저 문서 타이틀에서라도 긁어옵니다)
             var tNode = document.querySelector('ytmusic-player-bar .title, ytmusic-player-page .title, .title.style-scope.ytmusic-player-bar');
-            if (tNode && tNode.textContent.trim() !== '') {
-                parsedTitle = tNode.textContent.replace(/\\n/g, '').trim();
-            } else if (document.title && document.title.indexOf('YouTube Music') === -1) {
-                // 문서 제목에서 '(1) 노래제목 - 아티스트' 형태로 뜨는 것을 정제
-                parsedTitle = document.title.replace(' - YouTube Music', '').replace(/^\\([0-9]+\\)\\s*/, '').trim();
-            } else if (document.title && document.title !== 'YouTube Music') {
-                parsedTitle = document.title.replace(' - YouTube Music', '').trim();
-            }
+            if (tNode && tNode.textContent.trim() !== '') parsedTitle = tNode.textContent.replace(/\\n/g, '').trim();
+            else if (document.title && document.title !== 'YouTube Music') parsedTitle = document.title.replace(' - YouTube Music', '').replace(/^\\\\([0-9]+\\\\)\\s*/, '').trim();
 
-            // 5-3. 아티스트 강제 추출
             var aNode = document.querySelector('ytmusic-player-bar .byline, ytmusic-player-page .byline, .byline.style-scope.ytmusic-player-bar');
-            if (aNode) {
-                parsedArtist = aNode.textContent.replace(/\\n/g, '').trim();
+            if (aNode) parsedArtist = aNode.textContent.replace(/\\n/g, '').trim();
+
+            // 💡 앨범 아트 추출 및 고화질(600x600) 변환 로직
+            var coverNode = document.querySelector('ytmusic-player-bar img.image') || document.querySelector('ytmusic-player-bar img');
+            if (coverNode) {
+                var rawCover = coverNode.src || coverNode.getAttribute('src') || '';
+                // 유튜브 뮤직의 저화질 썸네일 해상도(=w60-h60 등)를 고화질(=w600-h600)로 강제 치환합니다.
+                if (rawCover.indexOf('=w') !== -1) {
+                    parsedCover = rawCover.replace(/=w[0-9]+-h[0-9]+(-[a-zA-Z0-9_]+)?/, '=w600-h600');
+                } else {
+                    parsedCover = rawCover;
+                }
             }
 
-            // 5-4. UI에 보고
-            if (window.__lastParsedTitle !== parsedTitle || window.__lastParsedState !== isPlayingState) {
+            if (window.__lastParsedTitle !== parsedTitle || window.__lastParsedState !== isPlayingState || window.__lastParsedCover !== parsedCover) {
                 window.__lastParsedTitle = parsedTitle;
                 window.__lastParsedState = isPlayingState;
-                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'DEBUG', payload: '🎵 UI 업데이트 -> 제목: ' + parsedTitle + ' / 재생중: ' + isPlayingState }));
+                window.__lastParsedCover = parsedCover;
+                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'DEBUG', payload: '🎵 UI 업데이트 -> 제목: ' + parsedTitle }));
             }
 
             window.ReactNativeWebView.postMessage(JSON.stringify({
               type: 'TRACK_UPDATE',
-              payload: { title: parsedTitle, artist: parsedArtist, isPlaying: isPlayingState }
+              // payload에 coverUrl을 추가해서 넘깁니다.
+              payload: { title: parsedTitle, artist: parsedArtist, isPlaying: isPlayingState, coverUrl: parsedCover }
             }));
 
             // 6. 보관함 정밀 및 불도저 파싱 유지
