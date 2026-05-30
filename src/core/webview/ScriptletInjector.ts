@@ -12,7 +12,7 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
 
         window.ReactNativeWebView.postMessage(JSON.stringify({ 
           type: 'DEBUG', 
-          payload: '🚀 YT Music 스크립트 6.3 (궁극의 SPA 하이재킹 대응 완료)!' 
+          payload: '🚀 YT Music 스크립트 6.4 (곡 정보 글로벌 강제 파싱 적용)!' 
         }));
 
         function simulateRealClick(element) {
@@ -33,7 +33,7 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
                return; 
             }
 
-            // 💡 2. 플레이어 화면 (/watch) 강제 재생 타격 (핵심)
+            // 2. 플레이어 화면 (/watch) 강제 재생 타격
             if (currentPath.indexOf('/watch') !== -1) {
                if (window.__lastWatchUrl !== window.location.href) {
                    window.__lastWatchUrl = window.location.href;
@@ -43,18 +43,11 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
                var videoEl = document.querySelector('video');
                var moviePlayer = document.getElementById('movie_player');
 
-               // 영상이 멈춰있거나 재생 시간이 0초라면, 최대 10번 강력하게 때립니다.
                if (videoEl && (videoEl.paused || videoEl.currentTime === 0)) {
                    window.__playAttempts = (window.__playAttempts || 0) + 1;
-                   
                    if (window.__playAttempts <= 10) { 
-                       // 타격 1: 네이티브 HTML5 플레이어
                        try { videoEl.play(); } catch(e) {}
-                       
-                       // 타격 2: 유튜브 내부 API
                        try { if (moviePlayer && typeof moviePlayer.playVideo === 'function') moviePlayer.playVideo(); } catch(e) {}
-                       
-                       // 타격 3: 물리적 재생 버튼
                        var playBtn = document.querySelector('#play-pause-button');
                        if (playBtn && playBtn.getAttribute('aria-label') && (playBtn.getAttribute('aria-label').indexOf('재생') !== -1 || playBtn.getAttribute('aria-label').indexOf('Play') !== -1)) {
                            simulateRealClick(playBtn);
@@ -91,30 +84,50 @@ export class YoutubeObserverScriptlet implements IScriptletInjector {
                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'PROFILE_UPDATE', payload: { name: profileImg.getAttribute('alt') || '내 계정', avatarUrl: profileImg.src } }));
             }
 
-            // 5. 플레이어 상태 파싱
-            var playerBar = document.querySelector('ytmusic-player-bar');
-            if (playerBar) {
-              var titleEl = playerBar.querySelector('.title');
-              var artistEl = playerBar.querySelector('.byline');
-              var playBtnState = document.querySelector('#play-pause-button');
-              var isPlayingState = playBtnState ? (playBtnState.getAttribute('aria-label') === '일시중지' || playBtnState.getAttribute('aria-label') === 'Pause') : false;
-              
-              var parsedTitle = titleEl ? titleEl.textContent.replace(/\\n/g, '').trim() : '재생 대기 중';
-              var parsedArtist = artistEl ? artistEl.textContent.replace(/\\n/g, '').trim() : '';
+            // 💡 5. 플레이어 상태 파싱 (껍데기 의존성 완전 제거, 글로벌 파싱)
+            var parsedTitle = '재생 대기 중';
+            var parsedArtist = '';
+            var isPlayingState = false;
 
-              if (window.__lastParsedTitle !== parsedTitle || window.__lastParsedState !== isPlayingState) {
-                  window.__lastParsedTitle = parsedTitle;
-                  window.__lastParsedState = isPlayingState;
-                  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'DEBUG', payload: '🎵 큐 상태 업데이트 -> 제목: ' + parsedTitle + ' / 재생중: ' + isPlayingState }));
-              }
-
-              window.ReactNativeWebView.postMessage(JSON.stringify({
-                type: 'TRACK_UPDATE',
-                payload: { title: parsedTitle, artist: parsedArtist, isPlaying: isPlayingState }
-              }));
+            // 5-1. 정확한 재생 상태 감지
+            var vEl = document.querySelector('video');
+            if (vEl) {
+                isPlayingState = !vEl.paused && vEl.currentTime > 0;
+            } else {
+                var pBtn = document.querySelector('#play-pause-button');
+                if (pBtn) isPlayingState = (pBtn.getAttribute('aria-label') === '일시중지' || pBtn.getAttribute('aria-label') === 'Pause');
             }
 
-            // 6. 보관함 정밀 및 불도저 파싱
+            // 5-2. 제목 강제 추출 (태그가 없으면 브라우저 문서 타이틀에서라도 긁어옵니다)
+            var tNode = document.querySelector('ytmusic-player-bar .title, ytmusic-player-page .title, .title.style-scope.ytmusic-player-bar');
+            if (tNode && tNode.textContent.trim() !== '') {
+                parsedTitle = tNode.textContent.replace(/\\n/g, '').trim();
+            } else if (document.title && document.title.indexOf('YouTube Music') === -1) {
+                // 문서 제목에서 '(1) 노래제목 - 아티스트' 형태로 뜨는 것을 정제
+                parsedTitle = document.title.replace(' - YouTube Music', '').replace(/^\\([0-9]+\\)\\s*/, '').trim();
+            } else if (document.title && document.title !== 'YouTube Music') {
+                parsedTitle = document.title.replace(' - YouTube Music', '').trim();
+            }
+
+            // 5-3. 아티스트 강제 추출
+            var aNode = document.querySelector('ytmusic-player-bar .byline, ytmusic-player-page .byline, .byline.style-scope.ytmusic-player-bar');
+            if (aNode) {
+                parsedArtist = aNode.textContent.replace(/\\n/g, '').trim();
+            }
+
+            // 5-4. UI에 보고
+            if (window.__lastParsedTitle !== parsedTitle || window.__lastParsedState !== isPlayingState) {
+                window.__lastParsedTitle = parsedTitle;
+                window.__lastParsedState = isPlayingState;
+                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'DEBUG', payload: '🎵 UI 업데이트 -> 제목: ' + parsedTitle + ' / 재생중: ' + isPlayingState }));
+            }
+
+            window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'TRACK_UPDATE',
+              payload: { title: parsedTitle, artist: parsedArtist, isPlaying: isPlayingState }
+            }));
+
+            // 6. 보관함 정밀 및 불도저 파싱 유지
             var playlists = [];
             var seenIds = {};
             var renderers = document.querySelectorAll('ytmusic-two-row-item-renderer, ytmusic-responsive-list-item-renderer, ytmusic-item-section-renderer a, ytmusic-grid-renderer');
