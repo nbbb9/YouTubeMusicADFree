@@ -24,10 +24,10 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
   ({onTrackUpdate, onProfileUpdate, onLibraryUpdate}, ref) => {
     const webViewRef = useRef<WebView>(null);
 
-    // 💡 모든 주소에서 music을 완전히 제외하고 www 기본 유튜브 도메인으로 교체
+    // 💡 수정 전 (www) -> 수정 후 (music)
     const sourceConfig = useMemo(
       () => ({
-        uri: ['https://', 'www.', 'youtube.', 'com'].join(''),
+        uri: ['https://', 'music.', 'youtube.', 'com'].join(''),
       }),
       [],
     );
@@ -37,46 +37,49 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
 
     useImperativeHandle(ref, () => ({
       playPause: () => {
-        webViewRef.current?.injectJavaScript(`
-          (function() {
-            var video = document.querySelector('.video-stream');
-            if (video) {
-              if (video.paused) video.play();
-              else video.pause();
-            }
-          })();
-          true;
-        `);
+        webViewRef.current?.injectJavaScript(
+          `(function(){ var btn = document.querySelector('#play-pause-button'); if(btn) btn.click(); })(); true;`,
+        );
       },
       nextTrack: () => {
-        webViewRef.current?.injectJavaScript(`
-          (function() {
-            var nextBtn = document.querySelector('.ytp-next-button');
-            if (nextBtn) nextBtn.click();
-          })();
-          true;
-        `);
+        webViewRef.current?.injectJavaScript(
+          `(function(){ var btn = document.querySelector('.next-button'); if(btn) btn.click(); })(); true;`,
+        );
       },
       prevTrack: () => {
-        webViewRef.current?.injectJavaScript(`
-          (function() {
-            window.history.back();
-          })();
-          true;
-        `);
+        webViewRef.current?.injectJavaScript(
+          `(function(){ var btn = document.querySelector('.previous-button'); if(btn) btn.click(); })(); true;`,
+        );
       },
-      // 💡 일반 유튜브의 재생목록 전체 재생 핸들러 적용
       playPlaylist: (playlistId: string) => {
-        const playUrl = ['https://', 'www.', 'youtube.', 'com', '/playlist?list=', playlistId].join(
+        const playUrl = ['https://', 'music.', 'youtube.', 'com', '/watch?list=', playlistId].join(
           '',
         );
         webViewRef.current?.injectJavaScript(`window.location.href = '${playUrl}'; true;`);
       },
       reload: () => webViewRef.current?.reload(),
-      // 💡 영원님이 성공하신 일반 유튜브 재생목록 전용 엔드포인트 피드로 강제 이동
+
+      // 💡 핵심 수정: 강제 새로고침(URL 변경) 대신 SPA 라우팅을 위한 가상 마우스 클릭 방식 사용
       navigateToLibrary: () => {
-        const libraryUrl = ['https://', 'www.', 'youtube.', 'com', '/feed/playlists'].join('');
-        webViewRef.current?.injectJavaScript(`window.location.href = '${libraryUrl}'; true;`);
+        webViewRef.current?.injectJavaScript(`
+          (function() {
+            function simulateRealClick(el) {
+              if(!el) return false;
+              el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+              return true;
+            }
+
+            var libBtn = document.querySelector('a[href*="/library/playlists"], a[href*="/library"]');
+            if (libBtn) {
+              simulateRealClick(libBtn);
+            } else {
+              // 버튼이 없다면(프리미엄 창에 갇혔다면) 로고를 먼저 눌러 탈출을 시도합니다.
+              var logoBtn = document.querySelector('a[href="/"]');
+              if (logoBtn) simulateRealClick(logoBtn);
+            }
+          })();
+          true;
+        `);
       },
     }));
 
@@ -84,7 +87,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
       try {
         const rawData = JSON.parse(event.nativeEvent.data);
         if (rawData.type === 'DEBUG') {
-          console.log('🛠 [스크래퍼 보고]:', rawData.payload);
+          console.log('🛠 [스크래퍼]:', rawData.payload);
           return;
         }
 

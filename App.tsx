@@ -80,7 +80,8 @@ const MainContent = () => {
   const insets = useSafeAreaInsets();
   const userAgentProvider = new GoogleAuthUserAgentProvider();
 
-  const YTM_URL = ['https://', 'www.', 'youtube.', 'com'].join('');
+  // App.tsx 컴포넌트 내부 상수 확인
+  const YTM_URL = ['https://', 'music.', 'youtube.', 'com'].join('');
 
   return (
     <View className="flex-1 bg-zinc-950" style={{paddingTop: insets.top}}>
