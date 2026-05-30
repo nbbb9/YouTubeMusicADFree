@@ -51,11 +51,34 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
           `(function(){ var btn = document.querySelector('.previous-button'); if(btn) btn.click(); })(); true;`,
         );
       },
+      // 💡 핵심 수정: 강제 새로고침(window.location.href)을 폐기하고,
+      // 가짜 버튼을 만들어 가상 마우스로 클릭(SPA 라우팅)하여 재생 화면으로 부드럽게 미끄러져 들어갑니다.
       playPlaylist: (playlistId: string) => {
-        const playUrl = ['https://', 'music.', 'youtube.', 'com', '/watch?list=', playlistId].join(
-          '',
-        );
-        webViewRef.current?.injectJavaScript(`window.location.href = '${playUrl}'; true;`);
+        webViewRef.current?.injectJavaScript(`
+          (function() {
+            // 가상 마우스 이벤트 생성기
+            function simulateRealClick(el) {
+              if(!el) return false;
+              el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+              return true;
+            }
+
+            // 1. 투명한 가짜 a 태그 생성 (경로는 반드시 /watch?list= 이어야 즉시 재생됩니다)
+            var tempLink = document.createElement('a');
+            tempLink.href = '/watch?list=${playlistId}';
+            tempLink.style.display = 'none';
+            document.body.appendChild(tempLink);
+            
+            // 2. 가상 마우스로 클릭하여 SPA 라우터 속이기
+            simulateRealClick(tempLink);
+            
+            // 3. 흔적 지우기
+            setTimeout(function() {
+              if (tempLink.parentNode) tempLink.parentNode.removeChild(tempLink);
+            }, 100);
+          })();
+          true;
+        `);
       },
       reload: () => webViewRef.current?.reload(),
 

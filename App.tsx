@@ -134,7 +134,16 @@ const MainContent = () => {
           controller={controllerRef.current}
         />
       ) : (
-        <LibraryScreen playlists={playlists} controller={controllerRef.current} />
+        <LibraryScreen
+          playlists={playlists}
+          controller={{
+            ...controllerRef.current,
+            playPlaylist: id => {
+              controllerRef.current?.playPlaylist(id);
+              setCurrentTab('HOME'); // 👈 자동으로 플레이어 화면으로 전환!
+            },
+          }}
+        />
       )}
 
       <View className="absolute bottom-0 w-full h-24 bg-zinc-900 flex-row justify-around items-center pb-6 rounded-t-3xl border-t border-zinc-800">
