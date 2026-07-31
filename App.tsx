@@ -1,176 +1,201 @@
 import './global.css';
-import React, {useState, useRef} from 'react';
-import {StatusBar, View, Text, TouchableOpacity, Image, Modal, ScrollView} from 'react-native';
+
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {Image, StatusBar, Text, TouchableOpacity, View} from 'react-native';
 import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-context';
-import {WebView} from 'react-native-webview';
-import {HeadlessYoutubeCore, YoutubeController} from './src/components/HeadlessYoutubeCore';
-import {UserProfile, Playlist} from './src/core/bridge/BridgeTypes';
-import {GoogleAuthUserAgentProvider} from './src/core/webview/UserAgentProvider';
 
-const PlayerScreen = ({title, artist, isPlaying, coverUrl, controller}: any) => (
-  <View className="flex-1 items-center justify-center">
-    {coverUrl ? (
-      <Image
-        source={{uri: coverUrl}}
-        className="w-64 h-64 rounded-3xl mb-8 shadow-2xl bg-zinc-800"
-        resizeMode="cover"
-      />
-    ) : (
-      <View className="w-64 h-64 bg-zinc-800 rounded-3xl mb-8 shadow-2xl items-center justify-center">
-        <Text className="text-zinc-600 font-bold">Album Art</Text>
-      </View>
-    )}
+import {HeadlessYoutubeCore, type YoutubeController} from './src/components/HeadlessYoutubeCore';
+import {
+  EMPTY_TRACK,
+  type Playlist,
+  type TrackState,
+  type UserProfile,
+} from './src/core/bridge/BridgeTypes';
+import {LibraryScreen} from './src/screens/LibraryScreen';
+import {PlayerScreen} from './src/screens/PlayerScreen';
 
-    <Text className="text-white text-3xl font-bold text-center mb-2">{title}</Text>
-    <Text className="text-zinc-400 text-lg text-center mb-16">{artist}</Text>
+type Tab = 'PLAYER' | 'LIBRARY';
 
-    <View className="flex-row items-center space-x-8">
-      <TouchableOpacity
-        onPress={() => controller?.prevTrack()}
-        className="w-16 h-16 bg-zinc-800 rounded-full items-center justify-center">
-        <Text className="text-white text-xl">{'<'}</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        onPress={() => controller?.playPause()}
-        className="w-20 h-20 bg-white rounded-full items-center justify-center">
-        <Text className="text-black font-bold text-lg">{isPlaying ? 'PAUSE' : 'PLAY'}</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        onPress={() => controller?.nextTrack()}
-        className="w-16 h-16 bg-zinc-800 rounded-full items-center justify-center">
-        <Text className="text-white text-xl">{'>'}</Text>
-      </TouchableOpacity>
-    </View>
-  </View>
-);
+const NO_PROFILE: UserProfile = {isLoggedIn: false, name: '', avatarUrl: ''};
 
-const LibraryScreen = ({playlists, controller}: any) => (
-  <ScrollView className="flex-1 px-4 pt-4 mb-24">
-    <Text className="text-white text-2xl font-bold mb-6">내 보관함</Text>
-    {playlists.map((playlist: Playlist, index: number) => (
-      <View
-        key={index}
-        className="flex-row items-center justify-between mb-4 p-3 bg-zinc-900 rounded-2xl">
-        <View className="flex-row items-center flex-1">
-          <Image
-            source={{uri: playlist.thumbnailUrl}}
-            className="w-16 h-16 rounded-lg mr-4 bg-zinc-800"
-          />
-          <Text className="text-white text-lg font-semibold flex-1" numberOfLines={1}>
-            {playlist.title}
-          </Text>
-        </View>
-        <TouchableOpacity
-          onPress={() => controller?.playPlaylist(playlist.id)}
-          className="w-12 h-12 bg-white rounded-full items-center justify-center ml-2">
-          <Text className="text-black font-bold">▶</Text>
-        </TouchableOpacity>
-      </View>
-    ))}
-  </ScrollView>
-);
+/** 보관함 로딩 스피너가 영원히 도는 것을 막는다. */
+const LIBRARY_TIMEOUT_MS = 15000;
 
 const MainContent = () => {
-  const [currentTab, setCurrentTab] = useState<'HOME' | 'LIBRARY'>('HOME');
-  const [showLoginModal, setShowLoginModal] = useState(false);
-
-  const [trackTitle, setTrackTitle] = useState('재생 대기 중');
-  const [trackArtist, setTrackArtist] = useState('');
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [trackCover, setTrackCover] = useState('');
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [playlists, setPlaylists] = useState<Playlist[]>([]);
-
-  const controllerRef = useRef<YoutubeController>(null);
   const insets = useSafeAreaInsets();
-  const userAgentProvider = new GoogleAuthUserAgentProvider();
-  const YTM_URL = ['https://', 'music.', 'youtube.', 'com'].join('');
+  const controllerRef = useRef<YoutubeController>(null);
+  const libraryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 웹뷰 콜백은 렌더 사이클 밖에서 오므로 최신 값을 ref 로 따로 들고 있는다. */
+  const signInVisibleRef = useRef(false);
+
+  const [tab, setTab] = useState<Tab>('PLAYER');
+  const [track, setTrack] = useState<TrackState>(EMPTY_TRACK);
+  const [profile, setProfile] = useState<UserProfile>(NO_PROFILE);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [signInVisible, setSignInVisible] = useState(false);
+  const [adsBlocked, setAdsBlocked] = useState(0);
+
+  useEffect(
+    () => () => {
+      if (libraryTimer.current) {
+        clearTimeout(libraryTimer.current);
+      }
+    },
+    [],
+  );
+
+  const stopLibraryTimer = useCallback(() => {
+    if (libraryTimer.current) {
+      clearTimeout(libraryTimer.current);
+      libraryTimer.current = null;
+    }
+  }, []);
+
+  const requestLibrary = useCallback(() => {
+    controllerRef.current?.openLibrary();
+    setLibraryLoading(true);
+    stopLibraryTimer();
+    libraryTimer.current = setTimeout(() => setLibraryLoading(false), LIBRARY_TIMEOUT_MS);
+  }, [stopLibraryTimer]);
+
+  const handleLibrary = useCallback(
+    (next: Playlist[]) => {
+      stopLibraryTimer();
+      setLibraryLoading(false);
+      setPlaylists(next);
+    },
+    [stopLibraryTimer],
+  );
+
+  const handleProfile = useCallback((next: UserProfile) => {
+    setProfile(next);
+    // 로그인이 끝나면 오버레이를 닫고 YTM 으로 되돌린다.
+    if (signInVisibleRef.current && next.isLoggedIn) {
+      signInVisibleRef.current = false;
+      setSignInVisible(false);
+      controllerRef.current?.goHome();
+    }
+  }, []);
+
+  const handleReady = useCallback(() => {
+    controllerRef.current?.resync();
+  }, []);
+
+  const handleSelectPlaylist = useCallback((playlist: Playlist) => {
+    controllerRef.current?.playPlaylist(playlist.id);
+    setTab('PLAYER');
+  }, []);
+
+  const openTab = useCallback(
+    (next: Tab) => {
+      setTab(next);
+      if (next === 'LIBRARY') {
+        requestLibrary();
+      }
+    },
+    [requestLibrary],
+  );
+
+  const openSignIn = useCallback(() => {
+    signInVisibleRef.current = true;
+    setSignInVisible(true);
+    controllerRef.current?.openSignIn();
+  }, []);
+
+  const closeSignIn = useCallback(() => {
+    signInVisibleRef.current = false;
+    setSignInVisible(false);
+    controllerRef.current?.goHome();
+  }, []);
 
   return (
     <View className="flex-1 bg-zinc-950" style={{paddingTop: insets.top}}>
-      <View className="flex-row justify-between items-center px-6 py-4 bg-zinc-900/50">
-        <View className="flex-row items-center">
-          {profile && (
-            <Image source={{uri: profile.avatarUrl}} className="w-10 h-10 rounded-full mr-3" />
-          )}
-          <Text className="text-white font-semibold text-lg">
-            {profile ? profile.name + '님' : '로그인이 필요합니다'}
-          </Text>
+      {/* ── 헤더 ─────────────────────────────────────────── */}
+      <View className="flex-row justify-between items-center px-5 py-3">
+        <View className="flex-row items-center flex-1 mr-3">
+          {profile.avatarUrl ? (
+            <Image
+              source={{uri: profile.avatarUrl}}
+              className="w-9 h-9 rounded-full mr-3 bg-zinc-800"
+            />
+          ) : null}
+          <View className="flex-1">
+            <Text className="text-white font-semibold" numberOfLines={1}>
+              {profile.isLoggedIn ? `${profile.name}님` : '로그인이 필요합니다'}
+            </Text>
+            {adsBlocked > 0 ? (
+              <Text className="text-emerald-500 text-xs mt-0.5">광고 {adsBlocked}건 차단됨</Text>
+            ) : null}
+          </View>
         </View>
-        <TouchableOpacity
-          onPress={() => setShowLoginModal(true)}
-          className="px-4 py-2 bg-white rounded-full">
-          <Text className="text-black font-bold text-sm">{profile ? '계정 전환' : '로그인'}</Text>
+
+        <TouchableOpacity onPress={openSignIn} className="px-4 py-2 bg-white rounded-full">
+          <Text className="text-black font-bold text-xs">
+            {profile.isLoggedIn ? '계정 전환' : '로그인'}
+          </Text>
         </TouchableOpacity>
       </View>
 
-      <HeadlessYoutubeCore
-        ref={controllerRef}
-        onTrackUpdate={(t, a, p, c) => {
-          setTrackTitle(t);
-          setTrackArtist(a);
-          setIsPlaying(p);
-          if (c) setTrackCover(c);
-        }}
-        onProfileUpdate={p => setProfile(p)}
-        onLibraryUpdate={pList => setPlaylists(pList)}
-      />
-
-      {currentTab === 'HOME' ? (
+      {/* ── 본문 ─────────────────────────────────────────── */}
+      {tab === 'PLAYER' ? (
         <PlayerScreen
-          title={trackTitle}
-          artist={trackArtist}
-          isPlaying={isPlaying}
-          coverUrl={trackCover}
-          controller={controllerRef.current}
+          track={track}
+          onToggle={() => controllerRef.current?.toggle()}
+          onNext={() => controllerRef.current?.next()}
+          onPrev={() => controllerRef.current?.prev()}
         />
       ) : (
         <LibraryScreen
           playlists={playlists}
-          controller={{
-            ...controllerRef.current,
-            playPlaylist: (id: string) => {
-              controllerRef.current?.playPlaylist(id);
-              setCurrentTab('HOME');
-            },
-          }}
+          isLoading={libraryLoading}
+          isLoggedIn={profile.isLoggedIn}
+          onSelect={handleSelectPlaylist}
+          onRefresh={requestLibrary}
         />
       )}
 
-      <View className="absolute bottom-0 w-full h-24 bg-zinc-900 flex-row justify-around items-center pb-6 border-t border-zinc-800">
-        <TouchableOpacity onPress={() => setCurrentTab('HOME')}>
-          <Text className={currentTab === 'HOME' ? 'text-white font-bold' : 'text-zinc-500'}>
+      {/* ── 하단 탭 ──────────────────────────────────────── */}
+      <View
+        className="absolute bottom-0 w-full flex-row justify-around items-center pt-4 bg-zinc-900 border-t border-zinc-800"
+        style={{paddingBottom: insets.bottom + 16}}>
+        <TouchableOpacity onPress={() => openTab('PLAYER')} className="px-6 py-1">
+          <Text className={tab === 'PLAYER' ? 'text-white font-bold' : 'text-zinc-500'}>
             플레이어
           </Text>
         </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => {
-            setCurrentTab('LIBRARY');
-            controllerRef.current?.navigateToLibrary();
-          }}>
-          <Text className={currentTab === 'LIBRARY' ? 'text-white font-bold' : 'text-zinc-500'}>
+        <TouchableOpacity onPress={() => openTab('LIBRARY')} className="px-6 py-1">
+          <Text className={tab === 'LIBRARY' ? 'text-white font-bold' : 'text-zinc-500'}>
             보관함
           </Text>
         </TouchableOpacity>
       </View>
 
-      <Modal visible={showLoginModal} animationType="slide" presentationStyle="pageSheet">
-        <View className="flex-1 bg-zinc-950">
-          <TouchableOpacity
-            onPress={() => {
-              setShowLoginModal(false);
-              setTimeout(() => controllerRef.current?.reload(), 2000);
-            }}
-            className="p-4 mt-10">
-            <Text className="text-white">닫기</Text>
+      {/*
+        재생 엔진. 항상 마운트된 상태를 유지해야 하므로 조건부 렌더링하지 않고
+        스타일만 바꿔 로그인 시 전면으로 끌어올린다.
+      */}
+      <HeadlessYoutubeCore
+        ref={controllerRef}
+        visible={signInVisible}
+        visibleTopInset={insets.top + 56}
+        onTrack={setTrack}
+        onProfile={handleProfile}
+        onLibrary={handleLibrary}
+        onAdBlocked={setAdsBlocked}
+        onReady={handleReady}
+      />
+
+      {signInVisible ? (
+        <View
+          className="absolute top-0 left-0 right-0 flex-row items-center justify-between px-4 py-3 bg-zinc-950"
+          style={{paddingTop: insets.top + 12}}>
+          <Text className="text-white font-semibold">구글 로그인</Text>
+          <TouchableOpacity onPress={closeSignIn} className="px-4 py-2 bg-zinc-800 rounded-full">
+            <Text className="text-white text-xs font-bold">닫기</Text>
           </TouchableOpacity>
-          <WebView
-            source={{uri: YTM_URL}}
-            userAgent={userAgentProvider.getDesktopUserAgent()}
-            sharedCookiesEnabled={true}
-          />
         </View>
-      </Modal>
+      ) : null}
     </View>
   );
 };
@@ -178,7 +203,7 @@ const MainContent = () => {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle="light-content" backgroundColor="#09090b" />
       <MainContent />
     </SafeAreaProvider>
   );

@@ -1,23 +1,140 @@
-# 프로젝트 구조
+# YtMusicAdFree
 
-YtMusicAdFree/
-├── src/
-│   ├── assets/        # 아이콘, 이미지 자원
-│   ├── components/    # UI 컴포넌트 (프레젠테이션 계층)
-│   ├── config/        # 앱 전역 설정 (URL, API Key 등)
-│   ├── core/          # [중요] 광고 차단 엔진, 필터 매니저 등 핵심 도메인 로직 (인터페이스와 구현체 분리)
-│   ├── screens/       # 화면 단위 컴포넌트 (웹뷰가 담길 메인 스크린 등)
-│   └── utils/         # 범용 유틸리티 함수
-├── App.tsx            # 앱의 진입점 (여기서 의존성을 주입하고 라우팅을 초기화)
-├── tailwind.config.js
-└── ...
+구글 계정으로 로그인해 내 YouTube Music 재생목록을 보고, 화면 밖 WebView 로
+**광고 없이 오디오만** 재생하는 안드로이드 앱.
 
-# IOS 및 Android 빌드
-## iOS 의존성 설치
-cd ios && pod install && cd ..
+---
 
-## Metro 번들러 실행 (터미널 1)
+## 동작 원리
+
+### 1. Headless WebView 한 개
+
+`src/components/HeadlessYoutubeCore.tsx` 가 마운트하는 WebView **하나**가 전부다.
+평소에는 화면 밖(`left: -9999`)에서 오디오만 담당하고, 로그인할 때만 스타일을 바꿔
+전면으로 올라온다.
+
+> 로그인 전용 WebView 를 따로 두지 않는 이유: 인스턴스가 하나면 쿠키 동기화 문제도,
+> "로그인 후 N초 뒤 reload" 같은 타이밍 땜질도 애초에 생기지 않는다.
+
+데스크톱 User-Agent 로 위장한다. 구글이 임베디드 WebView(UA 에 `wv` 포함) 로그인을
+`disallowed_useragent` 로 막고, 모바일 UA 면 YTM 이 앱 설치 유도 화면을 띄우기 때문이다.
+
+### 2. 광고 차단 — Brave / uBlock Origin 방식 이식
+
+`src/core/webview/scriptlets/AdBlockScriptlet.ts`
+
+네트워크를 막는 게 아니라, **InnerTube 응답 JSON 에서 광고 편성 필드를 지운다.**
+플레이어는 "광고가 편성되지 않은 영상"으로 인식하므로 광고 영상 자체를 요청하지 않고,
+광고 차단기 탐지에도 걸리지 않는다.
+
+이식한 원본 규칙:
+
+| 출처 | 규칙 |
+|---|---|
+| uBlockOrigin/uAssets `filters/filters.txt` | `music.youtube.com##+js(json-prune, playerResponse.adPlacements playerResponse.playerAds playerResponse.adSlots adPlacements playerAds adSlots important)` |
+| uBlockOrigin/uAssets `filters/filters.txt` | `##+js(json-prune, entries.[-].command.reelWatchEndpoint.adClientParams.isAd)` |
+| brave/adblock-lists `brave-specific.txt` | `music.youtube.com##+js(brave-video-bg-play)` |
+| brave/adblock-lists `brave-specific.txt` | `music.youtube.com##+js(brave-disable-pageview-api)` |
+
+구현 방식:
+
+1. **`json-prune`** — `JSON.parse` 와 `Response.prototype.json` 을 후킹해 위 경로를 삭제.
+   `[-]` 와일드카드로 배열 원소도 순회한다. 원문에 광고 키가 없으면 순회를 건너뛴다.
+2. **인라인 응답** — `/watch` 직접 진입 시 HTML 에 박혀 오는 `ytInitialPlayerResponse` 는
+   setter 를 걸어 대입 시점에 가지친다.
+3. **`brave-video-bg-play`** (MIT, mozilla/video-bg-play 기반) — 화면 밖 WebView 는
+   `document.hidden` 이 될 수 있고 그러면 YouTube 가 스스로 멈춘다. 가시성 API 를
+   "항상 보이는 중"으로 고정하고, `_lact` 를 5분마다 갱신해 유휴 정지도 막는다.
+4. **최후 방어선** — 그래도 광고가 재생되면 스킵 버튼을 누르거나 `currentTime` 을
+   끝으로 밀어 즉시 종료한다.
+5. **코스메틱 필터** — 프로모션 배너는 CSS 한 장으로 숨긴다. (매 틱 DOM 을 뒤지지 않는다)
+
+이 후킹들은 페이지 스크립트보다 **먼저** 걸려야 의미가 있으므로
+`injectedJavaScriptBeforeContentLoaded` 로 주입한다.
+
+> ⚠️ 광고 차단은 상대가 계속 바뀌는 영역이다. YouTube 가 응답 구조를 바꾸면
+> `PRUNE_PATHS` 를 위 필터 목록의 최신 규칙에 맞춰 갱신해야 한다.
+
+### 3. 브릿지 — DOM 스크래핑 대신 InnerTube 도청
+
+`src/core/webview/scriptlets/BridgeScriptlet.ts`
+
+화면 밖 WebView 의 YTM 은 리스트를 **가상화**한다. 그래서 보관함을 DOM 에서 긁으면
+항상 일부만 잡힌다. 대신 웹앱이 스스로 호출하는 `/youtubei/v1/*` 응답을 `fetch` 후킹으로
+가로채 원본 JSON 에서 읽는다.
+
+| 데이터 | 출처 |
+|---|---|
+| 재생목록 | `/youtubei/v1/browse` (요청 본문의 `FEmusic_liked_playlists` 로 정확히 식별) |
+| 곡 제목·아티스트·앨범아트 | `/youtubei/v1/player` 의 `videoDetails` |
+| 재생 상태·재생 위치 | `<video>` 엘리먼트 이벤트 |
+| 재생 제어 | `movie_player` 공식 API (`playVideo`/`nextVideo`/`seekTo` …) |
+
+상태는 **바뀔 때만** 보낸다. 1초 감시 틱은 값을 비교만 하고, 동일하면 메시지를 보내지 않는다.
+
+화면 전환은 가짜 `yt-simple-endpoint` 앵커를 클릭해 SPA 라우터만 속인다(전체 리로드 방지).
+2초 안에 URL 이 바뀌지 않으면 절대 주소로 폴백한다.
+
+### 4. 통신 계약
+
+`src/core/bridge/BridgeTypes.ts` 의 `parseWebMessage()` 만이 웹 메시지를 해석한다.
+웹에서 오는 값은 신뢰하지 않고 전부 타입 검증을 거친다.
+
+---
+
+## 실행
+
+```bash
+npm install
+```
+
+```bash
 npm start
+```
 
-## 앱 실행 (터미널 2)
-npm run ios # 또는 npm run android
+```bash
+npm run android
+```
+
+주입 스크립트를 실제로 `vm` 안에서 돌려 검증하는 테스트:
+
+```bash
+npm test
+```
+
+---
+
+## 알려진 한계
+
+- **백그라운드 재생**: `RNCWebView.onHostPause()` 가 비어 있어 앱을 내려도 오디오는
+  계속 나온다. 다만 OS 가 프로세스를 회수하면 끊긴다. 확실히 하려면 Foreground Service
+  가 필요하다(네이티브 모듈 작업).
+- **미디어 알림 / 잠금화면 컨트롤**: 미구현. `MediaSession` 연동은 네이티브 작업이 필요하다.
+- **보관함 페이지네이션**: browse 응답의 첫 페이지만 읽는다. 재생목록이 아주 많으면
+  continuation 요청 처리가 추가로 필요하다.
+- **릴리스 서명**: `android/app/build.gradle` 의 release 가 아직 debug keystore 를 쓴다.
+  배포 전 별도 keystore 를 만들어 교체해야 한다.
+- **iOS**: 현재는 안드로이드만 대상으로 한다.
+
+---
+
+## 구조
+
+```
+App.tsx                                   화면 조립 + 상태
+src/
+├── components/HeadlessYoutubeCore.tsx    WebView 호스트 + 명령 API
+├── screens/
+│   ├── PlayerScreen.tsx
+│   └── LibraryScreen.tsx
+└── core/
+    ├── config/AppConfig.ts               URL·상수
+    ├── bridge/BridgeTypes.ts             통신 계약 + 검증
+    └── webview/
+        ├── UserAgentProvider.ts
+        └── scriptlets/
+            ├── IScriptlet.ts
+            ├── AdBlockScriptlet.ts       광고 차단
+            ├── BridgeScriptlet.ts        상태 관측 + 제어
+            └── index.ts                  주입 페이로드 조립
+```
