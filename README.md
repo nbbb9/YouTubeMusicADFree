@@ -169,6 +169,43 @@ npm test
 
 ---
 
+## 릴리스 APK 빌드
+
+### 1. 서명 키 만들기 (최초 1회)
+
+```bash
+keytool -genkeypair -v -storetype PKCS12 -keystore android/app/ytmusicadfree-release.keystore -alias ytmusicadfree -keyalg RSA -keysize 2048 -validity 10000
+```
+
+### 2. `android/keystore.properties` 작성 (gitignore 대상)
+
+```
+storeFile=ytmusicadfree-release.keystore
+storePassword=위에서_정한_비밀번호
+keyAlias=ytmusicadfree
+keyPassword=위에서_정한_비밀번호
+```
+
+이 파일이 없으면 debug 키로 서명된다. 빌드는 되지만 배포용으로는 쓰면 안 된다.
+
+### 3. 빌드
+
+```bash
+cd android && ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+```
+
+결과물: `android/app/build/outputs/apk/release/app-release.apk`
+
+`x86`/`x86_64` 는 에뮬레이터 전용이라 제외한다. 61MB → 31MB 로 줄어든다.
+
+> ⚠️ **키스토어는 반드시 백업할 것.** 한번 배포한 뒤 키를 바꾸면 기존 사용자는
+> 앱을 지우고 새로 설치해야만 업데이트할 수 있다. 되돌릴 방법이 없다.
+
+버전을 올릴 때는 `android/app/build.gradle` 의 `versionCode`(정수, 반드시 증가)와
+`versionName`(표시용 문자열)을 함께 수정한다.
+
+---
+
 ## 알려진 한계
 
 - **구글 로그인 차단**: 가장 큰 위험 요소. 구글은 임베디드 WebView 로그인을 정책적으로
