@@ -9,35 +9,18 @@ import type {
 import {
   GOOGLE_SIGN_IN_URL,
   HEADLESS_VIEWPORT,
+  PREMIUM_UPSELL_MARKER,
   YT_MUSIC_HOME,
-  YT_MUSIC_LIBRARY_PATH,
+  YT_MUSIC_LIBRARY_URL,
   YT_MUSIC_ORIGIN,
-} from '../core/config/AppConfig';
-import {
-  parseWebMessage,
-  type Diagnostics,
-  type Playlist,
-  type TrackState,
-  type UserProfile,
-} from '../core/bridge/BridgeTypes';
-import {ScriptletRegistry} from '../core/webview/scriptlets';
-import {GoogleAuthUserAgentProvider} from '../core/webview/UserAgentProvider';
+} from '@/config';
+import type {Diagnostics, Playlist, TrackState, UserProfile, YoutubeController} from '@/types';
 
-/** 앱 UI 가 재생 엔진에 내릴 수 있는 명령의 전부. */
-export interface YoutubeController {
-  toggle(): void;
-  next(): void;
-  prev(): void;
-  seek(seconds: number): void;
-  playPlaylist(playlistId: string): void;
-  openLibrary(): void;
-  goHome(): void;
-  openSignIn(): void;
-  reload(): void;
-  resync(): void;
-}
+import {parseWebMessage} from './messageParser';
+import {ScriptletRegistry} from './scriptlets';
+import {GoogleAuthUserAgentProvider} from './userAgent';
 
-interface HeadlessYoutubeCoreProps {
+export interface HeadlessYoutubeCoreProps {
   /** true 면 로그인용으로 전면에 노출된다. 평소에는 화면 밖에서 오디오만 담당. */
   visible: boolean;
   /** 노출 시 상단 헤더에 가려지지 않도록 비워 둘 높이(px). */
@@ -80,7 +63,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
      * 홈은 Premium 미가입 계정을 /musicpremium 랜딩으로 되돌려 보내는 반면,
      * 보관함은 그대로 열린다. 어차피 앱이 첫 화면에서 필요로 하는 데이터이기도 하다.
      */
-    const source = useMemo(() => ({uri: YT_MUSIC_ORIGIN + YT_MUSIC_LIBRARY_PATH}), []);
+    const source = useMemo(() => ({uri: YT_MUSIC_LIBRARY_URL}), []);
     const scriptlets = useMemo(() => new ScriptletRegistry(), []);
     const userAgents = useMemo(() => new GoogleAuthUserAgentProvider(), []);
 
@@ -132,7 +115,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
         resync: () => call('resync'),
         reload: () => webViewRef.current?.reload(),
         openLibrary: () =>
-          navigate('window.__YTM.openLibrary();', YT_MUSIC_ORIGIN + YT_MUSIC_LIBRARY_PATH),
+          navigate('window.__YTM.openLibrary();', YT_MUSIC_LIBRARY_URL),
         /*
          * SPA 라우팅이 아니라 항상 전체 로드다. 로그인 진입/이탈 시에만 호출되는데,
          * 그 순간 User-Agent 가 바뀌므로 반드시 새 요청이 나가야 새 UA 가 적용된다.
@@ -202,7 +185,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
     const handleShouldStartLoad = useCallback((request: ShouldStartLoadRequest) => {
       const {url} = request;
 
-      if (url.includes('/musicpremium')) {
+      if (url.includes(PREMIUM_UPSELL_MARKER)) {
         if (__DEV__) {
           console.log('[YTM] 업셀 이동 차단:', url);
         }

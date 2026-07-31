@@ -234,20 +234,79 @@ cd android && ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,a
 ## 구조
 
 ```
-App.tsx                                   화면 조립 + 상태
+index.js                        → src/app/App
 src/
-├── components/HeadlessYoutubeCore.tsx    WebView 호스트 + 명령 API
-├── screens/
-│   ├── PlayerScreen.tsx
-│   └── LibraryScreen.tsx
-└── core/
-    ├── config/AppConfig.ts               URL·상수
-    ├── bridge/BridgeTypes.ts             통신 계약 + 검증
-    └── webview/
-        ├── UserAgentProvider.ts
-        └── scriptlets/
-            ├── IScriptlet.ts
-            ├── AdBlockScriptlet.ts       광고 차단
-            ├── BridgeScriptlet.ts        상태 관측 + 제어
-            └── index.ts                  주입 페이로드 조립
+├── app/                        앱 셸 (조립만 한다)
+│   ├── App.tsx                 프로바이더
+│   ├── AppShell.tsx            탭 전환 + 화면 배치
+│   └── components/             AppHeader, TabBar
+│
+├── core/                       도메인 엔진 (화면을 모른다)
+│   └── youtube/
+│       ├── HeadlessYoutubeCore.tsx   WebView 호스트 + 명령 API
+│       ├── useYoutubeSession.ts      ★ 엔진 <-> 앱 상태의 유일한 접점
+│       ├── messageParser.ts          웹 메시지 검증
+│       ├── userAgent.ts
+│       └── scriptlets/               주입 스크립트
+│
+├── features/                   사용자 기능 (여기에 폴더를 추가하며 확장)
+│   ├── player/{screens,components}
+│   ├── library/{screens,components}
+│   └── auth/components
+│
+├── design/                     디자인 시스템
+│   ├── tokens.js               ★ 색·둥글기 단일 출처 (tailwind.config.js 와 공유)
+│   ├── tokens.d.ts
+│   └── components/             CircleButton, PillButton
+│
+├── types/                      도메인 타입 (값 없음, 타입만)
+│   ├── models.ts               TrackState, UserProfile, Playlist
+│   ├── bridge.ts               WebToNativeMessage, Diagnostics
+│   └── player.ts               YoutubeController, AppTab
+│
+├── utils/                      순수 함수
+│   ├── time.ts                 formatDuration, progressRatio
+│   └── guards.ts               unknown 좁히기
+│
+└── config/                     상수
+    ├── urls.ts
+    └── defaults.ts
 ```
+
+### 의존 방향
+
+```
+app  →  features  →  design
+ ↓         ↓           ↓
+core  →  types / utils / config
+```
+
+위에서 아래로만 의존한다. `core` 는 화면을 모르고, `types`/`utils` 는 아무것도 모른다.
+그래서 화면을 갈아엎어도 엔진은 그대로고, 엔진을 바꿔도 화면은 그대로다.
+
+### 경로 별칭
+
+`@/` 가 `src/` 를 가리킨다 (`babel.config.js` + `tsconfig.json` + `jest.config.js` 3곳이 짝을 이룬다).
+폴더를 옮겨도 `../../../` 가 깨지지 않는다.
+
+```ts
+import type {TrackState} from '@/types';
+import {formatDuration} from '@/utils';
+import {CircleButton} from '@/design';
+```
+
+### 확장할 때
+
+| 하고 싶은 것 | 손댈 곳 |
+|---|---|
+| 화면 추가 | `features/<이름>/` 폴더 + `types/player.ts` 의 `AppTab` + `app/components/TabBar.tsx` 의 `TABS` |
+| 테마 변경 | `design/tokens.js` **한 곳** (tailwind 와 앱 코드가 같이 따라온다) |
+| 공용 버튼 추가 | `design/components/` |
+| 재생 명령 추가 | `types/player.ts` 의 `YoutubeController` → `HeadlessYoutubeCore` → 스크립트의 `window.__YTM` |
+
+### 주입 스크립트를 왜 안 쪼갰나
+
+`BridgeScriptlet` 은 1000줄이 넘지만 하나의 IIFE 다. 안의 함수들이 `innertube`,
+`sessionLoggedIn`, `diag` 같은 클로저 변수를 공유하기 때문에, 파일만 나누면
+"어느 조각이 어느 변수를 건드리는지" 를 추적할 수 없는 숨은 결합이 생긴다.
+파일 경계보다 섹션 주석이 더 정직해서 한 파일로 둔다.

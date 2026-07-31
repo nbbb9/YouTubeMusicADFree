@@ -10,8 +10,8 @@ const vm: {
   runInContext(code: string, context: object): unknown;
 } = require('vm');
 
-import {AdBlockScriptlet} from '../src/core/webview/scriptlets/AdBlockScriptlet';
-import {BridgeScriptlet} from '../src/core/webview/scriptlets/BridgeScriptlet';
+import {AdBlockScriptlet} from '@/core/youtube/scriptlets/AdBlockScriptlet';
+import {BridgeScriptlet} from '@/core/youtube/scriptlets/BridgeScriptlet';
 
 interface Sandbox {
   [key: string]: any;

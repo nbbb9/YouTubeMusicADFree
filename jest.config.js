@@ -3,6 +3,8 @@ module.exports = {
   moduleNameMapper: {
     // NativeWind 의 global.css 는 Metro 가 처리한다. Jest 에서는 무시한다.
     '\\.css$': '<rootDir>/__mocks__/styleMock.js',
+    // babel.config.js 의 module-resolver 별칭과 짝을 맞춘다.
+    '^@/(.*)$': '<rootDir>/src/$1',
   },
   // 기본값은 node_modules 를 전부 건너뛴다. JSX/TS 로 배포되는 패키지는 예외 처리한다.
   transformIgnorePatterns: [
