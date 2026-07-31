@@ -6,7 +6,7 @@ import {
   LIBRARY_TIMEOUT_MS,
   PLAYBACK_NUDGE_MS,
   SERVICE_STOP_DELAY_MS,
-  YT_MUSIC_ORIGIN,
+  YT_ORIGIN,
 } from '@/config';
 import type {
   Diagnostics,
@@ -124,7 +124,7 @@ export function useYoutubeSession(): YoutubeSession {
    */
   const handleNavigate = useCallback((url: string) => {
     lastUrlRef.current = url;
-    if (signInVisibleRef.current && url.startsWith(YT_MUSIC_ORIGIN)) {
+    if (signInVisibleRef.current && url.startsWith(YT_ORIGIN)) {
       signInVisibleRef.current = false;
       setSignInVisible(false);
     }
@@ -251,7 +251,7 @@ export function useYoutubeSession(): YoutubeSession {
      * 데려다 놓은 상태다. 여기서 또 이동시키면 마지막 Set-Cookie 가 오기 전에
      * 페이지를 갈아엎어 세션이 날아갈 수 있다. 아직 구글에 남아 있을 때만 되돌린다.
      */
-    if (!lastUrlRef.current.startsWith(YT_MUSIC_ORIGIN)) {
+    if (!lastUrlRef.current.startsWith(YT_ORIGIN)) {
       controllerRef.current?.goHome();
     }
   }, [isSignInVisible]);

@@ -37,10 +37,12 @@ export class BridgeScriptlet implements IScriptlet {
 
   /**
    * 이 스크립트는 로그인 중 accounts.google.com 에도 주입된다.
-   * 거기서 상태를 방송하면 구글 계정 선택 화면의 프로필 사진을 "로그인 완료"로
-   * 오인하게 되므로, 상태 방송은 YTM 도메인에서만 한다.
+   * 거기서 상태를 방송하면 구글 계정 선택 화면을 유튜브로 오인하게 되므로,
+   * 상태 방송은 유튜브 도메인에서만 한다.
    */
-  function onYouTubeMusic() { return window.location.hostname === 'music.youtube.com'; }
+  function onYouTube() {
+    return window.location.hostname.indexOf('youtube.com') !== -1;
+  }
 
   function clickFirst(selector) {
     var el = document.querySelector(selector);
@@ -114,7 +116,14 @@ export class BridgeScriptlet implements IScriptlet {
 
   function deepFindThumbnail(node, depth) {
     if (!node || typeof node !== 'object' || depth > 10) { return ''; }
-    if (node.thumbnails && node.thumbnails.length) { return bestThumbnail(node.thumbnails); }
+    /*
+     * url 이 실제로 들어 있는 배열만 받아들인다.
+     * 유튜브는 thumbnails 를 한 겹 더 감싸 두기도 해서(thumbnails[0].thumbnails[0].url),
+     * 이름만 보고 집으면 빈 값이 나온다.
+     */
+    if (node.thumbnails && node.thumbnails.length && typeof node.thumbnails[0].url === 'string') {
+      return bestThumbnail(node.thumbnails);
+    }
     var keys = Object.keys(node);
     for (var i = 0; i < keys.length; i++) {
       var found = deepFindThumbnail(node[keys[i]], depth + 1);
@@ -149,37 +158,69 @@ export class BridgeScriptlet implements IScriptlet {
   }
 
   function extractPlaylistId(renderer) {
+    /* 유튜브 재생목록 항목은 playlistId 를 그대로 들고 있다. */
+    if (typeof renderer.playlistId === 'string' && renderer.playlistId) {
+      return renderer.playlistId;
+    }
+    /* 새 UI(lockupViewModel)는 contentId 에 담는다. */
+    if (typeof renderer.contentId === 'string' && renderer.contentId) {
+      return renderer.contentId;
+    }
     var endpoint = renderer.navigationEndpoint && renderer.navigationEndpoint.browseEndpoint;
     if (endpoint && typeof endpoint.browseId === 'string' && endpoint.browseId.indexOf('VL') === 0) {
       return endpoint.browseId.substring(2);
     }
-    /* 리스트형 항목은 navigationEndpoint 가 flexColumn 안쪽에 있다. */
     return deepFindVlBrowseId(renderer, 0) || deepFindPlaylistId(renderer.overlay, 0);
   }
 
-  function flexColumnText(renderer, index) {
-    var column = renderer.flexColumns && renderer.flexColumns[index];
-    var inner = column && column.musicResponsiveListItemFlexColumnRenderer;
-    return inner ? runsToText(inner.text) : '';
+  /** lockupViewModel 의 제목은 metadata 안쪽에 있다. */
+  function lockupTitle(renderer) {
+    var metadata = renderer.metadata && renderer.metadata.lockupMetadataViewModel;
+    if (!metadata) { return ''; }
+    var title = metadata.title;
+    return (title && (title.content || runsToText(title))) || '';
   }
 
   function rendererToPlaylist(renderer) {
     var id = extractPlaylistId(renderer);
     if (!id) { return null; }
 
-    var title = runsToText(renderer.title) || flexColumnText(renderer, 0);
+    var title =
+      runsToText(renderer.title) ||
+      lockupTitle(renderer) ||
+      (renderer.title && renderer.title.simpleText) ||
+      '';
     if (!title) { return null; }
 
-    var subtitle = runsToText(renderer.subtitle) || flexColumnText(renderer, 1);
+    /* 영상 수 표시는 자리마다 이름이 다르다. 있는 대로 쓴다. */
+    var subtitle =
+      runsToText(renderer.videoCountText) ||
+      runsToText(renderer.videoCountShortText) ||
+      runsToText(renderer.shortBylineText) ||
+      runsToText(renderer.subtitle) ||
+      '';
 
     return {
       id: id,
       title: title,
       subtitle: subtitle,
-      /* 실제 필드명은 thumbnailRenderer 다. thumbnail 만 보면 항상 빈 값이 나온다. */
-      thumbnailUrl: deepFindThumbnail(renderer.thumbnailRenderer || renderer.thumbnail, 0)
+      thumbnailUrl: deepFindThumbnail(
+        renderer.thumbnailRenderer || renderer.thumbnail || renderer.contentImage || renderer,
+        0,
+      )
     };
   }
+
+  /**
+   * 재생목록 항목을 담는 renderer 이름은 화면마다 다르다.
+   * 유튜브가 UI 를 바꿀 때마다 새 이름이 생기므로 아는 것을 전부 받아들인다.
+   */
+  var PLAYLIST_RENDERERS = [
+    'playlistRenderer',
+    'gridPlaylistRenderer',
+    'lockupViewModel',
+    'compactPlaylistRenderer'
+  ];
 
   function collectPlaylists(root) {
     var out = [];
@@ -193,8 +234,9 @@ export class BridgeScriptlet implements IScriptlet {
         return;
       }
 
-      var renderer = node.musicTwoRowItemRenderer || node.musicResponsiveListItemRenderer;
-      if (renderer) {
+      for (var r = 0; r < PLAYLIST_RENDERERS.length; r++) {
+        var renderer = node[PLAYLIST_RENDERERS[r]];
+        if (!renderer) { continue; }
         var playlist = rendererToPlaylist(renderer);
         if (playlist && !seen[playlist.id]) {
           seen[playlist.id] = true;
@@ -209,7 +251,7 @@ export class BridgeScriptlet implements IScriptlet {
     return out;
   }
 
-  function isLibraryPath() { return window.location.pathname.indexOf('/library') === 0; }
+  function isLibraryPath() { return window.location.pathname.indexOf('/feed/playlists') === 0; }
 
   /*
    * 보관함 경로로 "전체 로드"되어 들어온 경우, 스크립트 상태는 초기화된 뒤라
@@ -234,10 +276,70 @@ export class BridgeScriptlet implements IScriptlet {
     var playlists = collectPlaylists(root);
     diag.lastFound = playlists.length;
     if (!playlists.length) { return false; }
+
     awaitingLibrary = false;
     cachedLibrary = playlists;
     post('LIBRARY', playlists);
     return true;
+  }
+
+  /**
+   * 계정에 항상 있지만 재생목록 피드에는 안 나오는 특수 목록을 앞에 끼워 넣는다.
+   *
+   *   LL = 좋아요 표시한 동영상, WL = 나중에 볼 동영상
+   *
+   * 실제로 영상이 들어 있을 때만 추가한다. 비어 있으면 목록을 어지럽힐 뿐이다.
+   * 곡 목록을 캐시해 두므로 열었을 때 곧바로 뜬다.
+   */
+  var SPECIAL_PLAYLISTS = [
+    {id: 'LL', title: '좋아요 표시한 동영상'},
+    {id: 'WL', title: '나중에 볼 동영상'}
+  ];
+
+  function appendSpecialPlaylists(basePlaylists) {
+    var extras = [];
+
+    var chain = Promise.resolve();
+    SPECIAL_PLAYLISTS.forEach(function (special) {
+      chain = chain.then(function () {
+        return fetchTracks(special.id)
+          .then(function (tracks) {
+            log('특수 목록 ' + special.id + ': ' + tracks.length + '개');
+            if (!tracks.length) { return; }
+
+            tracksByPlaylist[special.id] = tracks;
+            extras.push({
+              id: special.id,
+              title: special.title,
+              subtitle: '동영상 ' + tracks.length + '개',
+              thumbnailUrl: tracks[0].thumbnailUrl
+            });
+          })
+          .catch(function (error) {
+            log('특수 목록 ' + special.id + ' 실패: ' + String((error && error.message) || error));
+          });
+      });
+    });
+
+    chain.then(function () {
+      if (!extras.length) { return; }
+
+      /*
+       * 재생목록 피드에도 LL/WL 이 들어 있는 경우가 있다. 그대로 이어 붙이면
+       * 같은 목록이 두 번 나오고 목록 key 가 겹친다. 우리가 만든 쪽(개수·썸네일이
+       * 채워진 항목)을 남기고 피드 쪽 중복은 걷어낸다.
+       */
+      var taken = {};
+      for (var i = 0; i < extras.length; i++) { taken[extras[i].id] = true; }
+
+      var rest = [];
+      for (var j = 0; j < basePlaylists.length; j++) {
+        if (!taken[basePlaylists[j].id]) { rest.push(basePlaylists[j]); }
+      }
+
+      cachedLibrary = extras.concat(rest);
+      post('LIBRARY', cachedLibrary);
+    });
   }
 
   var lastDiagJson = '';
@@ -429,12 +531,18 @@ export class BridgeScriptlet implements IScriptlet {
     diag.directStatus = 'pending';
     diag.authCaptured = true;
 
-    innertubeRequest('browse', {browseId: 'FEmusic_liked_playlists'})
+    /*
+     * 좋아요/나중에 볼 목록은 내가 만든 재생목록이 하나도 없어도 있어야 한다.
+     * 그래서 피드 조회 성공 여부와 무관하게 항상 따로 가져온다.
+     */
+    innertubeRequest('browse', {browseId: 'FEplaylist_aggregation'})
       .then(function (data) {
         readLoggedOutFlag(data);
         var ok = onLibraryData(data);
         diag.directStatus = ok ? 'ok' : 'empty';
+        if (!ok) { log('재생목록 피드 0개 / ' + censusRenderers(data)); }
         postDiag();
+        appendSpecialPlaylists(cachedLibrary || []);
       })
       .catch(function (error) {
         diag.directStatus = 'fail:' + String((error && error.message) || error);
@@ -461,8 +569,52 @@ export class BridgeScriptlet implements IScriptlet {
     return inner ? runsToText(inner.text) : '';
   }
 
+  /** watchEndpoint.videoId 를 renderer 어디에 있든 찾아낸다. */
+  function deepFindVideoId(node, depth) {
+    if (!node || typeof node !== 'object' || depth > 10) { return ''; }
+    if (node.watchEndpoint && typeof node.watchEndpoint.videoId === 'string') {
+      return node.watchEndpoint.videoId;
+    }
+    var keys = Object.keys(node);
+    for (var i = 0; i < keys.length; i++) {
+      var found = deepFindVideoId(node[keys[i]], depth + 1);
+      if (found) { return found; }
+    }
+    return '';
+  }
+
+  /** 유튜브 재생목록 안의 영상 항목(playlistVideoRenderer). */
+  function videoRendererToTrack(renderer) {
+    var videoId = renderer.videoId || deepFindVideoId(renderer.navigationEndpoint, 0);
+    if (!videoId) { return null; }
+
+    var title = runsToText(renderer.title);
+    if (!title) { return null; }
+
+    return {
+      videoId: videoId,
+      title: title,
+      artist:
+        runsToText(renderer.shortBylineText) ||
+        runsToText(renderer.longBylineText) ||
+        runsToText(renderer.videoOwnerText),
+      duration:
+        runsToText(renderer.lengthText) ||
+        (renderer.lengthSeconds ? '' : ''),
+      thumbnailUrl: deepFindThumbnail(renderer.thumbnail, 0)
+    };
+  }
+
   function rendererToTrack(renderer) {
-    var videoId = (renderer.playlistItemData && renderer.playlistItemData.videoId) || '';
+    /*
+     * videoId 가 어디 있는지는 레이아웃마다 다르다.
+     * 예전 목록은 playlistItemData 에, 새 레이아웃은 재생 버튼의 watchEndpoint 에 있다.
+     * 하나만 보면 특정 재생목록에서 통째로 0곡이 된다.
+     */
+    var videoId =
+      (renderer.playlistItemData && renderer.playlistItemData.videoId) ||
+      deepFindVideoId(renderer.overlay, 0) ||
+      deepFindVideoId(renderer, 0);
     if (!videoId) { return null; }
 
     var title = flexColumnText(renderer, 0);
@@ -478,6 +630,33 @@ export class BridgeScriptlet implements IScriptlet {
     };
   }
 
+  /**
+   * next 응답(재생 큐)의 곡 항목.
+   *
+   * browse 와 달리 여기는 videoId·제목·아티스트·길이가 한 곳에 평평하게 들어 있다.
+   */
+  function panelToTrack(renderer) {
+    var videoId = renderer.videoId || deepFindVideoId(renderer.navigationEndpoint, 0);
+    if (!videoId) { return null; }
+
+    var title = runsToText(renderer.title);
+    if (!title) { return null; }
+
+    return {
+      videoId: videoId,
+      title: title,
+      artist: runsToText(renderer.longBylineText) || runsToText(renderer.shortBylineText),
+      duration: runsToText(renderer.lengthText),
+      thumbnailUrl: deepFindThumbnail(renderer.thumbnail, 0)
+    };
+  }
+
+  /**
+   * 세 가지 응답 형태를 모두 받아들인다.
+   *   - playlistVideoRenderer          : 유튜브 재생목록 browse 응답 (기본)
+   *   - playlistPanelVideoRenderer     : next(재생 큐) 응답
+   *   - musicResponsiveListItemRenderer: YouTube Music 쪽 응답
+   */
   function collectTracks(root) {
     var out = [];
     var seen = {};
@@ -490,13 +669,18 @@ export class BridgeScriptlet implements IScriptlet {
         return;
       }
 
-      var renderer = node.musicResponsiveListItemRenderer;
-      if (renderer) {
-        var track = rendererToTrack(renderer);
-        if (track && !seen[track.videoId]) {
-          seen[track.videoId] = true;
-          out.push(track);
-        }
+      var track = null;
+      if (node.playlistVideoRenderer) {
+        track = videoRendererToTrack(node.playlistVideoRenderer);
+      } else if (node.playlistPanelVideoRenderer) {
+        track = panelToTrack(node.playlistPanelVideoRenderer);
+      } else if (node.musicResponsiveListItemRenderer) {
+        track = rendererToTrack(node.musicResponsiveListItemRenderer);
+      }
+
+      if (track && !seen[track.videoId]) {
+        seen[track.videoId] = true;
+        out.push(track);
       }
 
       var keys = Object.keys(node);
@@ -506,18 +690,135 @@ export class BridgeScriptlet implements IScriptlet {
     return out;
   }
 
+  /**
+   * 응답 안에 등장하는 *Renderer 이름을 전부 세어 본다.
+   *
+   * 유튜브가 레이아웃을 바꾸면 우리가 찾던 renderer 가 통째로 사라진다.
+   * 그때 "무엇으로 바뀌었는지"를 추측하지 않고 바로 알기 위한 도구다.
+   */
+  function censusRenderers(root) {
+    var counts = {};
+
+    (function walk(node, depth) {
+      if (!node || typeof node !== 'object' || depth > 30) { return; }
+      if (Array.isArray(node)) {
+        for (var i = 0; i < node.length; i++) { walk(node[i], depth + 1); }
+        return;
+      }
+      var keys = Object.keys(node);
+      for (var k = 0; k < keys.length; k++) {
+        var key = keys[k];
+        if (key.length > 8 && key.indexOf('Renderer') === key.length - 8) {
+          counts[key] = (counts[key] || 0) + 1;
+        }
+        walk(node[key], depth + 1);
+      }
+    })(root, 0);
+
+    var names = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; });
+    var parts = [];
+    for (var n = 0; n < names.length && n < 12; n++) {
+      parts.push(names[n] + '=' + counts[names[n]]);
+    }
+    return parts.join(' ');
+  }
+
+  /**
+   * 재생목록 ID 앞에 VL 을 붙이면 그 목록의 상세를 조회하는 browseId 가 된다.
+   * 결과를 캐시해 두면 "첫 곡부터 재생" 이 곧바로 videoId 를 쓸 수 있다.
+   */
+  var tracksByPlaylist = {};
+
   /** 재생목록 ID 앞에 VL 을 붙이면 그 목록의 상세를 조회하는 browseId 가 된다. */
+  function playlistBrowseId(playlistId) {
+    return 'VL' + playlistId;
+  }
+
+  /**
+   * HTML 안에 박혀 오는 ytInitialData 를 통째로 꺼낸다.
+   *
+   * 정규식으로 자르면 중첩 괄호에서 깨지므로 중괄호 짝을 세어 정확히 잘라낸다.
+   * 문자열 리터럴 안의 괄호에 속지 않도록 따옴표 상태도 함께 추적한다.
+   */
+  function extractInitialData(html) {
+    var marker = html.indexOf('ytInitialData');
+    if (marker === -1) { return null; }
+
+    var start = html.indexOf('{', marker);
+    if (start === -1) { return null; }
+
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+
+    for (var i = start; i < html.length; i++) {
+      var ch = html.charAt(i);
+
+      if (inString) {
+        if (escaped) { escaped = false; }
+        else if (ch === '\\\\') { escaped = true; }
+        else if (ch === '"') { inString = false; }
+        continue;
+      }
+
+      if (ch === '"') { inString = true; }
+      else if (ch === '{') { depth++; }
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          try { return JSON.parse(html.substring(start, i + 1)); } catch (e) { return null; }
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 재생목록의 영상 목록을 가져온다.
+   *
+   * 시청 페이지(/watch?list=)의 HTML 을 받아 ytInitialData 안의 재생 큐를 읽는다.
+   *
+   * 왜 하필 시청 페이지인가 (전부 실기기에서 확인한 결과다):
+   *   - InnerTube browse(VL+id) : 헤더만 오고 영상 목록이 통째로 없음
+   *   - InnerTube next(playlistId) : HTTP 404
+   *   - /playlist?list= 페이지 : 헤더만 있고 영상은 지연 로드
+   *   - /watch?list= 페이지 : 재생 큐가 통째로 들어 있음  ← 이것
+   *
+   * 화면 이동이 아니라 fetch 라서 재생 중에도 안전하다.
+   */
+  function fetchTracks(playlistId) {
+    var url = window.location.origin + '/watch?list=' + encodeURIComponent(playlistId);
+
+    return nativeFetch
+      .call(window, url, {credentials: 'include'})
+      .then(function (response) {
+        if (!response.ok) { throw new Error('HTTP ' + response.status); }
+        return response.text();
+      })
+      .then(function (html) {
+        var data = extractInitialData(html);
+        if (!data) { throw new Error('ytInitialData 없음'); }
+
+        var tracks = collectTracks(data);
+        if (!tracks.length) {
+          log('재생목록 페이지 0곡: ' + playlistId + ' / ' + censusRenderers(data));
+        }
+        return tracks;
+      });
+  }
+
   function requestPlaylistTracks(playlistId) {
-    innertubeRequest('browse', {browseId: 'VL' + playlistId})
-      .then(function (data) {
-        post('PLAYLIST_TRACKS', {playlistId: playlistId, tracks: collectTracks(data), error: ''});
+    return fetchTracks(playlistId)
+      .then(function (tracks) {
+        tracksByPlaylist[playlistId] = tracks;
+        post('PLAYLIST_TRACKS', {playlistId: playlistId, tracks: tracks, error: ''});
+        return tracks;
       })
       .catch(function (error) {
-        post('PLAYLIST_TRACKS', {
-          playlistId: playlistId,
-          tracks: [],
-          error: String((error && error.message) || error)
-        });
+        var message = String((error && error.message) || error);
+        log('재생목록 조회 실패: ' + playlistId + ' / ' + message);
+        post('PLAYLIST_TRACKS', {playlistId: playlistId, tracks: [], error: message});
+        return [];
       });
   }
 
@@ -701,7 +1002,7 @@ export class BridgeScriptlet implements IScriptlet {
     }
     /*
      * 홈 화면에도 재생목록 카드가 있으므로 아무 browse 응답이나 받으면 안 된다.
-     * 요청 본문의 browseId 로 "내 보관함" 요청만 정확히 골라낸다.
+     * 요청 본문의 browseId 로 "내 재생목록" 요청만 정확히 골라낸다.
      */
     if (isBrowseRequest(url) && (isLibraryBrowse || (awaitingLibrary && isLibraryPath()))) {
       try { onLibraryData(data); } catch (e) {}
@@ -741,7 +1042,7 @@ export class BridgeScriptlet implements IScriptlet {
       }
 
       if (url && (isPlayerRequest(url) || isBrowseRequest(url))) {
-        var isLibraryBrowse = body.indexOf('FEmusic_liked_playlists') !== -1;
+        var isLibraryBrowse = body.indexOf('FEplaylist_aggregation') !== -1;
         promise.then(function (response) {
           try {
             response.clone().json().then(
@@ -819,7 +1120,7 @@ export class BridgeScriptlet implements IScriptlet {
   var lastLoggedTrack = '';
 
   function emitTrack(force) {
-    if (!onYouTubeMusic()) { return; }
+    if (!onYouTube()) { return; }
     var track = buildTrack();
     var json = JSON.stringify(track);
     if (!force && json === lastTrackJson) { return; }
@@ -853,7 +1154,7 @@ export class BridgeScriptlet implements IScriptlet {
    * 이름과 사진 모두 account_menu 응답 한 번으로 정확하게 받는다(requestAccountName).
    */
   function emitProfile() {
-    if (!onYouTubeMusic()) { return; }
+    if (!onYouTube()) { return; }
 
     /* 네트워크 신호가 1순위. ytcfg 는 보조 신호일 뿐이다. */
     var loggedIn = sessionLoggedIn;
@@ -1001,6 +1302,63 @@ export class BridgeScriptlet implements IScriptlet {
   }
 
   /* ================================================================== *
+   * /watch 진입 — 이동만 하고 끝내지 않는다
+   *
+   * SPA 라우팅이 먹지 않거나, 이동은 됐는데 플레이어가 곡을 잡지 못하는 경우가 있다
+   * (재생바 길이가 0:00 인 채로 멈춰 있는 증상). 그래서 이동 후 실제로 영상이
+   * 로드됐는지 확인하고, 안 됐으면 플레이어 API 로 직접 물린다.
+   * ================================================================== */
+
+  function watchPath(videoId, playlistId) {
+    if (videoId) {
+      var path = '/watch?v=' + encodeURIComponent(videoId);
+      if (playlistId) { path += '&list=' + encodeURIComponent(playlistId); }
+      return path;
+    }
+    return playlistId ? '/watch?list=' + encodeURIComponent(playlistId) : '/watch';
+  }
+
+  /** 영상이 실제로 물렸는지. 길이를 알게 됐다면 소스가 붙은 것이다. */
+  function hasLoadedMedia() {
+    var media = mediaEl();
+    return !!(media && isFinite(media.duration) && media.duration > 0);
+  }
+
+  function startWatch(videoId, playlistId) {
+    var path = watchPath(videoId, playlistId);
+    log('재생 시작 요청: ' + path);
+
+    navigate(path);
+
+    /* 1차 확인: SPA 라우팅으로 곡이 물렸는가 */
+    window.setTimeout(function () {
+      if (hasLoadedMedia()) { return; }
+
+      /*
+       * 2차: 플레이어에 직접 물린다.
+       * loadVideoById 는 YTM 의 큐를 거치지 않고 플레이어에 바로 곡을 넣는다.
+       * 큐가 필요 없는 "지금 이 곡을 듣고 싶다" 에는 이걸로 충분하다.
+       */
+      var player = moviePlayer();
+      if (videoId && player && typeof player.loadVideoById === 'function') {
+        log('SPA 로 곡이 안 물림 -> loadVideoById 로 직접 재생: ' + videoId);
+        try {
+          player.loadVideoById(videoId);
+          requestPlayback();
+          return;
+        } catch (e) {}
+      }
+
+      /* 3차: 그래도 안 되면 전체 로드. 어차피 재생 중이 아니라 잃을 게 없다. */
+      window.setTimeout(function () {
+        if (hasLoadedMedia()) { return; }
+        log('플레이어 API 도 실패 -> 전체 로드: ' + path);
+        window.location.href = path;
+      }, 3000);
+    }, 3000);
+  }
+
+  /* ================================================================== *
    * 자동 재생 보장 (모바일 WebView 의 자동재생 차단 대응)
    * ================================================================== */
 
@@ -1089,69 +1447,9 @@ export class BridgeScriptlet implements IScriptlet {
     emitTrack(true);
   }
 
-  /* ================================================================== *
-   * Premium 업셀 페이지 탈출
-   *
-   * YTM 은 종종 /musicpremium 랜딩 페이지로 리다이렉트시킨다. 이 페이지에는
-   * 플레이어도 없고 보관함도 없어서, 여기 갇히면 앱 전체가 아무것도 못 한다.
-   * ================================================================== */
-
-  var premiumEscapes = 0;
-
-  function onPremiumUpsell() {
-    return window.location.pathname.indexOf('musicpremium') !== -1;
-  }
-
-  /*
-   * YTM 은 두 가지 방법으로 업셀을 들이민다.
-   *   1) 문서 이동  -> 네이티브의 onShouldStartLoadWithRequest 가 막는다.
-   *   2) SPA 라우팅 -> history.pushState/replaceState. 여기서 막는다.
-   *
-   * 2번을 막지 않으면 재생 중에도 /musicpremium 으로 밀려나면서 플레이어가 사라진다.
-   */
-  (function blockUpsellRouting() {
-    try {
-      if (!window.history) { return; }
-      ['pushState', 'replaceState'].forEach(function (name) {
-        var original = window.history[name];
-        if (typeof original !== 'function') { return; }
-        window.history[name] = function (state, title, url) {
-          if (typeof url === 'string' && url.indexOf('musicpremium') !== -1) {
-            log('업셀 SPA 라우팅 차단: ' + url);
-            return;
-          }
-          return original.apply(this, arguments);
-        };
-      });
-    } catch (e) {}
-  })();
-
-  /*
-   * 그래도 업셀 화면에 남아 있다면(위 두 방어를 우회한 경우) 홈으로 되돌린다.
-   * 단 아주 보수적으로: 연속 3틱 이상 갇혀 있고, 재생 중이 아닐 때만.
-   * 성급하게 움직이면 방금 시작한 재생 페이지를 스스로 떠나 버린다.
-   */
-  function escapePremiumUpsell() {
-    if (!onPremiumUpsell()) { premiumEscapes = 0; return false; }
-
-    premiumEscapes++;
-    diag.premiumEscapes = premiumEscapes;
-
-    if (premiumEscapes < 3 || !onYouTubeMusic()) { return true; }
-
-    var media = mediaEl();
-    if (media && !media.paused) { return true; }
-
-    var logo = document.querySelector(
-      'ytmusic-nav-bar a[href="/"], a.ytmusic-logo, ytmusic-logo a, a[title*="YouTube Music"]'
-    );
-    if (logo) { try { logo.click(); } catch (e) {} }
-    return true;
-  }
-
   /* XHR 이 한 번도 안 나가는 페이지도 있으므로 인라인 데이터에서도 로그인 신호를 본다. */
   function checkInlineLoginSignals() {
-    if (sessionLoggedIn || !onYouTubeMusic()) { return; }
+    if (sessionLoggedIn || !onYouTube()) { return; }
     try {
       if (window.ytInitialData) { readLoggedOutFlag(window.ytInitialData); }
     } catch (e) {}
@@ -1161,8 +1459,6 @@ export class BridgeScriptlet implements IScriptlet {
     try {
       checkInlineLoginSignals();
       postDiag();
-      /* 업셀 페이지에 갇혀 있으면 탈출이 최우선. 나머지 작업은 의미가 없다. */
-      if (escapePremiumUpsell()) { return; }
       bindMedia();
       if (window.__YTM_SKIP_AD__) { window.__YTM_SKIP_AD__(); }
       enforcePlayback();
@@ -1192,15 +1488,25 @@ export class BridgeScriptlet implements IScriptlet {
     prev: prev,
     seek: seek,
 
+    /**
+     * 재생목록을 첫 곡부터 재생한다.
+     *
+     * "/watch?list=..." 만으로는 일부 재생목록에서 플레이어가 곡을 못 잡는다
+     * (좋아요 표시한 음악처럼 자동 생성된 목록에서 특히 그렇다).
+     * 그래서 먼저 첫 곡의 videoId 를 알아낸 뒤 "/watch?v=...&list=..." 로 간다.
+     */
     playPlaylist: function (playlistId) {
-      var path = '/watch?list=' + encodeURIComponent(playlistId);
-      /* RD... 는 믹스/라디오라 seed videoId 를 함께 넘겨야 큐가 만들어진다. */
-      if (playlistId.indexOf('RD') === 0 && playlistId.length >= 13) {
-        path = '/watch?v=' + encodeURIComponent(playlistId.substring(2, 13)) +
-               '&list=' + encodeURIComponent(playlistId);
-      }
-      navigate(path);
       requestPlayback();
+
+      var cached = tracksByPlaylist[playlistId];
+      if (cached && cached.length) {
+        startWatch(cached[0].videoId, playlistId);
+        return;
+      }
+
+      requestPlaylistTracks(playlistId).then(function (tracks) {
+        startWatch(tracks.length ? tracks[0].videoId : '', playlistId);
+      });
     },
 
     /**
@@ -1227,10 +1533,8 @@ export class BridgeScriptlet implements IScriptlet {
 
     /** 재생목록 안의 특정 곡부터 재생한다. */
     playTrack: function (videoId, playlistId) {
-      var path = '/watch?v=' + encodeURIComponent(videoId);
-      if (playlistId) { path += '&list=' + encodeURIComponent(playlistId); }
-      navigate(path);
       requestPlayback();
+      startWatch(videoId, playlistId);
     },
 
     /**

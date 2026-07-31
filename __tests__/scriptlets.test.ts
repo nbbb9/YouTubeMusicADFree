@@ -196,7 +196,7 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
 
 // ────────────────────────────────────────────────────────────────
 describe('BridgeScriptlet', () => {
-  const boot = (pathname = '/library/playlists', initialData?: unknown) => {
+  const boot = (pathname = '/feed/playlists', initialData?: unknown) => {
     const pushedUrls: string[] = [];
     const context = createSandbox({
       document: {
@@ -210,10 +210,10 @@ describe('BridgeScriptlet', () => {
         addEventListener: () => {},
       },
       location: {
-        hostname: 'music.youtube.com',
+        hostname: 'www.youtube.com',
         pathname,
         search: '',
-        href: `https://music.youtube.com${pathname}`,
+        href: `https://www.youtube.com${pathname}`,
       },
       history: {
         pushState: (_state: unknown, _title: string, url: string) => pushedUrls.push(url),
@@ -234,10 +234,11 @@ describe('BridgeScriptlet', () => {
           })[key],
       },
     });
-    context.sandbox.location.origin = 'https://music.youtube.com';
+    context.sandbox.location.origin = 'https://www.youtube.com';
     context.sandbox.document.cookie = 'SAPISID=test-sapisid; OTHER=1';
 
     let responseBody: any = null;
+    let responseText = '';
     const requests: Array<{url: string; init: any}> = [];
     context.sandbox.fetch = (url: string, init: any) => {
       requests.push({url, init});
@@ -246,6 +247,7 @@ describe('BridgeScriptlet', () => {
         status: 200,
         clone: () => ({json: () => Promise.resolve(JSON.parse(JSON.stringify(responseBody)))}),
         json: () => Promise.resolve(responseBody),
+        text: () => Promise.resolve(responseText),
       });
     };
 
@@ -265,71 +267,59 @@ describe('BridgeScriptlet', () => {
       responseBody = body;
     };
 
-    return {...context, respondWith, requests, setResponse, pushedUrls};
+    /** 재생목록 페이지 HTML 을 흉내낸다. */
+    const setPlaylistPage = (data: unknown) => {
+      responseText =
+        '<!DOCTYPE html><script>var ytInitialData = ' +
+        JSON.stringify(data) +
+        ';</script><body></body>';
+    };
+
+    return {...context, respondWith, requests, setResponse, setPlaylistPage, pushedUrls};
   };
 
   const LIBRARY_RESPONSE = {
     contents: {
-      gridRenderer: {
-        items: [
-          {
-            musicTwoRowItemRenderer: {
-              title: {runs: [{text: '좋아요 표시한 음악'}]},
-              subtitle: {runs: [{text: '자동 재생목록'}]},
-              thumbnail: {
-                musicThumbnailRenderer: {
-                  thumbnail: {
-                    thumbnails: [
-                      {url: 'https://lh3.googleusercontent.com/a=w60-h60-l90-rj', width: 60},
-                      {url: 'https://lh3.googleusercontent.com/a=w226-h226-l90-rj', width: 226},
-                    ],
-                  },
-                },
-              },
-              navigationEndpoint: {browseEndpoint: {browseId: 'VLLM'}},
-            },
+      items: [
+        {
+          playlistRenderer: {
+            playlistId: 'PLabcdef123456',
+            title: {simpleText: '내 플레이리스트'},
+            videoCountText: {runs: [{text: '동영상 42개'}]},
+            thumbnails: [
+              {thumbnails: [{url: 'https://i.ytimg.com/vi/a/hq.jpg', width: 480}]},
+            ],
           },
-          {
-            musicTwoRowItemRenderer: {
-              title: {runs: [{text: '내 플레이리스트'}]},
-              subtitle: {runs: [{text: '재생목록 · 42곡'}]},
-              navigationEndpoint: {browseEndpoint: {browseId: 'VLPLabcdef123456'}},
-            },
-          },
-          {
-            // 아티스트 채널: 재생목록이 아니므로 걸러져야 한다
-            musicTwoRowItemRenderer: {
-              title: {runs: [{text: '어떤 아티스트'}]},
-              navigationEndpoint: {browseEndpoint: {browseId: 'UCxxxxxxxx'}},
-            },
-          },
-        ],
-      },
+        },
+        {
+          // playlistId 가 없으면 열 수 없으므로 걸러져야 한다
+          playlistRenderer: {title: {simpleText: '깨진 항목'}},
+        },
+      ],
     },
   };
 
-  const LIBRARY_REQUEST = '{"browseId":"FEmusic_liked_playlists"}';
+  const LIBRARY_REQUEST = '{"browseId":"FEplaylist_aggregation"}';
 
   it('보관함 browse 응답에서 재생목록만 추출한다', async () => {
     const {posted, respondWith} = boot();
 
     await respondWith(
-      'https://music.youtube.com/youtubei/v1/browse',
+      'https://www.youtube.com/youtubei/v1/browse',
       LIBRARY_RESPONSE,
       {body: LIBRARY_REQUEST},
     );
 
     const library = messagesOfType(posted, 'LIBRARY').pop();
     expect(library).toBeDefined();
-    expect(library!.payload).toHaveLength(2);
-    expect(library!.payload[0]).toEqual({
-      id: 'LM',
-      title: '좋아요 표시한 음악',
-      subtitle: '자동 재생목록',
-      // 가장 큰 썸네일을 고른 뒤 고화질로 치환
-      thumbnailUrl: 'https://lh3.googleusercontent.com/a=w544-h544-l90-rj',
-    });
-    expect(library!.payload[1].id).toBe('PLabcdef123456');
+    expect(library!.payload).toEqual([
+      {
+        id: 'PLabcdef123456',
+        title: '내 플레이리스트',
+        subtitle: '동영상 42개',
+        thumbnailUrl: 'https://i.ytimg.com/vi/a/hq.jpg',
+      },
+    ]);
   });
 
   it('홈 화면 browse 응답은 보관함으로 오인하지 않는다', async () => {
@@ -337,9 +327,9 @@ describe('BridgeScriptlet', () => {
 
     // 홈에도 재생목록 카드가 있지만 browseId 가 보관함이 아니므로 무시해야 한다.
     await respondWith(
-      'https://music.youtube.com/youtubei/v1/browse',
+      'https://www.youtube.com/youtubei/v1/browse',
       LIBRARY_RESPONSE,
-      {body: '{"browseId":"FEmusic_home"}'},
+      {body: '{"browseId":"FEwhat_to_watch"}'},
     );
 
     expect(messagesOfType(posted, 'LIBRARY')).toHaveLength(0);
@@ -348,7 +338,7 @@ describe('BridgeScriptlet', () => {
   it('보관함에 이미 머물러 있으면 캐시된 목록을 즉시 되돌려준다', async () => {
     const {sandbox, posted, respondWith} = boot();
     await respondWith(
-      'https://music.youtube.com/youtubei/v1/browse',
+      'https://www.youtube.com/youtubei/v1/browse',
       LIBRARY_RESPONSE,
       {body: LIBRARY_REQUEST},
     );
@@ -358,13 +348,13 @@ describe('BridgeScriptlet', () => {
 
     const library = messagesOfType(posted, 'LIBRARY').pop();
     expect(library).toBeDefined();
-    expect(library!.payload).toHaveLength(2);
+    expect(library!.payload).toHaveLength(1);
   });
 
   it('player 응답에서 곡 정보를 뽑고 "- Topic" 접미사를 정리한다', async () => {
     const {posted, respondWith} = boot();
 
-    await respondWith('https://music.youtube.com/youtubei/v1/player', {
+    await respondWith('https://www.youtube.com/youtubei/v1/player', {
       videoDetails: {
         videoId: 'dQw4w9WgXcQ',
         title: '노래 제목',
@@ -382,7 +372,7 @@ describe('BridgeScriptlet', () => {
 
   it('상태가 그대로면 메시지를 재전송하지 않는다', async () => {
     const {posted, tickers, respondWith} = boot();
-    await respondWith('https://music.youtube.com/youtubei/v1/player', {
+    await respondWith('https://www.youtube.com/youtubei/v1/player', {
       videoDetails: {videoId: 'a', title: 'T', author: 'A'},
     });
 
@@ -412,7 +402,7 @@ describe('BridgeScriptlet', () => {
   it('InnerTube 응답의 loggedOut=false 로 로그인을 판정한다', async () => {
     const {posted, respondWith} = boot('/');
 
-    await respondWith('https://music.youtube.com/youtubei/v1/browse', {
+    await respondWith('https://www.youtube.com/youtubei/v1/browse', {
       responseContext: {mainAppWebResponseContext: {loggedOut: false}},
     });
 
@@ -425,7 +415,7 @@ describe('BridgeScriptlet', () => {
     const {posted, respondWith} = boot('/');
 
     await respondWith(
-      'https://music.youtube.com/youtubei/v1/browse',
+      'https://www.youtube.com/youtubei/v1/browse',
       {},
       {headers: {Authorization: 'SAPISIDHASH 1700000000_abcdef'}},
     );
@@ -436,7 +426,7 @@ describe('BridgeScriptlet', () => {
   it('로그아웃 상태면 로그인으로 판정하지 않는다', async () => {
     const {posted, respondWith} = boot('/');
 
-    await respondWith('https://music.youtube.com/youtubei/v1/browse', {
+    await respondWith('https://www.youtube.com/youtubei/v1/browse', {
       responseContext: {mainAppWebResponseContext: {loggedOut: true}},
     });
 
@@ -446,11 +436,11 @@ describe('BridgeScriptlet', () => {
 
   // 보관함으로 "전체 로드"되어 들어온 경우 (SPA 라우팅 폴백 경로)
   it('페이지에 박힌 ytInitialData 만으로도 보관함을 읽는다', () => {
-    const {posted} = boot('/library/playlists', LIBRARY_RESPONSE);
+    const {posted} = boot('/feed/playlists', LIBRARY_RESPONSE);
 
     const library = messagesOfType(posted, 'LIBRARY').pop();
     expect(library).toBeDefined();
-    expect(library!.payload).toHaveLength(2);
+    expect(library!.payload).toHaveLength(1);
   });
 
   // 핵심 경로: 화면 이동 없이 InnerTube 를 직접 호출해 보관함을 가져온다.
@@ -465,7 +455,7 @@ describe('BridgeScriptlet', () => {
       sandbox.window.__YTM.openLibrary();
       await new Promise<void>(resolve => setTimeout(() => resolve(), 30));
 
-      expect(requests).toHaveLength(1);
+      // 뒤이어 LL/WL 특수 목록도 조회하므로 첫 요청만 본다
       const sent = requests[0];
       expect(sent.url).toContain('/youtubei/v1/browse');
       expect(sent.init.method).toBe('POST');
@@ -475,59 +465,105 @@ describe('BridgeScriptlet', () => {
       expect(sent.init.headers['X-Goog-Visitor-Id']).toBe('CgtBQkNERUZH');
 
       const body = JSON.parse(sent.init.body);
-      expect(body.browseId).toBe('FEmusic_liked_playlists');
+      expect(body.browseId).toBe('FEplaylist_aggregation');
       expect(body.context.client.clientName).toBe('WEB_REMIX');
 
       // 핵심: 재생 중인 곡이 끊기지 않도록 어떤 화면 이동도 일어나면 안 된다
       expect(pushedUrls).toHaveLength(0);
       expect(sandbox.location.pathname).toBe('/watch');
 
-      const library = messagesOfType(posted, 'LIBRARY').pop();
-      expect(library!.payload).toHaveLength(2);
+      const library = messagesOfType(posted, 'LIBRARY')[0];
+      expect(library!.payload).toHaveLength(1);
     });
 
-    it('재생목록 상세는 VL 접두사로 조회하고 곡을 파싱한다', async () => {
-      const {sandbox, posted, requests, setResponse} = boot('/watch');
+    it('재생목록 페이지 HTML 의 ytInitialData 에서 영상을 파싱한다', async () => {
+      const {sandbox, posted, requests, setPlaylistPage} = boot('/watch');
 
       requests.length = 0;
       posted.length = 0;
-      setResponse({
+      setPlaylistPage({
         contents: {
-          items: [
-            {
-              musicResponsiveListItemRenderer: {
-                playlistItemData: {videoId: 'vid1'},
-                flexColumns: [
-                  {musicResponsiveListItemFlexColumnRenderer: {text: {runs: [{text: '첫 곡'}]}}},
-                  {musicResponsiveListItemFlexColumnRenderer: {text: {runs: [{text: '가수'}]}}},
-                ],
-                fixedColumns: [
-                  {musicResponsiveListItemFixedColumnRenderer: {text: {runs: [{text: '3:45'}]}}},
-                ],
+          twoColumnWatchNextResults: {
+            playlist: {playlist: {contents: [
+              {
+                playlistPanelVideoRenderer: {
+                  videoId: 'vid1',
+                  title: {runs: [{text: '첫 영상'}]},
+                  longBylineText: {runs: [{text: '채널명'}]},
+                  lengthText: {simpleText: '3:45'},
+                },
               },
-            },
-            {
-              // videoId 가 없는 항목은 재생할 수 없으므로 걸러져야 한다
-              musicResponsiveListItemRenderer: {
-                flexColumns: [
-                  {musicResponsiveListItemFlexColumnRenderer: {text: {runs: [{text: '헤더'}]}}},
-                ],
+              {
+                // videoId 가 없으면 재생할 수 없으므로 걸러져야 한다
+                playlistPanelVideoRenderer: {title: {runs: [{text: '깨진 항목'}]}},
               },
-            },
-          ],
+            ]}},
+          },
         },
       });
 
       sandbox.window.__YTM.openPlaylist('PLabc');
-      await new Promise<void>(resolve => setTimeout(() => resolve(), 30));
+      await new Promise<void>(resolve => setTimeout(() => resolve(), 40));
 
-      expect(JSON.parse(requests[0].init.body).browseId).toBe('VLPLabc');
+      // InnerTube 가 아니라 재생목록 페이지를 그대로 받아온다
+      expect(requests[0].url).toBe('https://www.youtube.com/watch?list=PLabc');
 
       const message = messagesOfType(posted, 'PLAYLIST_TRACKS').pop();
-      expect(message!.payload.playlistId).toBe('PLabc');
       expect(message!.payload.tracks).toEqual([
-        {videoId: 'vid1', title: '첫 곡', artist: '가수', duration: '3:45', thumbnailUrl: ''},
+        {
+          videoId: 'vid1',
+          title: '첫 영상',
+          artist: '채널명',
+          duration: '3:45',
+          thumbnailUrl: '',
+        },
       ]);
+    });
+
+    // ytInitialData 는 중첩 괄호와 따옴표 안의 괄호를 포함한다. 정규식으로는 못 자른다.
+    it('중첩 괄호와 문자열 안의 괄호가 있어도 정확히 잘라낸다', async () => {
+      const {sandbox, posted, setPlaylistPage} = boot('/watch');
+
+      setPlaylistPage({
+        note: 'a } tricky { string',
+        contents: {
+          deep: {deeper: {}},
+          playlistPanelRenderer: {
+            contents: [
+              {
+                playlistPanelVideoRenderer: {
+                  videoId: 'vid9',
+                  title: {runs: [{text: '괄호 } 포함 제목'}]},
+                },
+              },
+            ],
+          },
+        },
+      });
+
+      sandbox.window.__YTM.openPlaylist('PLtricky');
+      await new Promise<void>(resolve => setTimeout(() => resolve(), 40));
+
+      const message = messagesOfType(posted, 'PLAYLIST_TRACKS').pop();
+      expect(message!.payload.tracks).toHaveLength(1);
+      expect(message!.payload.tracks[0].title).toBe('괄호 } 포함 제목');
+    });
+
+    // 좋아요/나중에 볼 목록은 재생목록 피드에 안 나오므로 따로 가져와야 한다.
+    it('좋아요·나중에 볼 목록을 따로 조회해 앞에 붙인다', async () => {
+      const {sandbox, requests, setResponse} = boot('/watch');
+
+      requests.length = 0;
+      setResponse(LIBRARY_RESPONSE);
+
+      sandbox.window.__YTM.openLibrary();
+      await new Promise<void>(resolve => setTimeout(() => resolve(), 60));
+
+      expect(JSON.parse(requests[0].init.body).browseId).toBe('FEplaylist_aggregation');
+
+      const urls = requests.map(request => request.url);
+      expect(urls).toContain('https://www.youtube.com/watch?list=LL');
+      expect(urls).toContain('https://www.youtube.com/watch?list=WL');
     });
   });
 
