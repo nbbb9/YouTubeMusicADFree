@@ -1,0 +1,16 @@
+<component name="ProjectRunConfigurationManager">
+  <!--
+    릴리스 APK 를 만들고 결과(버전·서명)를 출력한다.
+    실행: 우측 상단 실행 구성에서 "APK 빌드" 선택 후 ▶
+  -->
+  <configuration default="false" name="APK 빌드" type="js.build_tools.npm" nameIsGenerated="false">
+    <package-json value="$PROJECT_DIR$/package.json" />
+    <command value="run" />
+    <scripts>
+      <script value="apk" />
+    </scripts>
+    <node-interpreter value="project" />
+    <envs />
+    <method v="2" />
+  </configuration>
+</component>

@@ -1,7 +1,13 @@
 # YtMusicAdFree
 
-구글 계정으로 로그인해 내 YouTube Music 재생목록을 보고, 화면 밖 WebView 로
-**광고 없이 오디오만** 재생하는 안드로이드 앱.
+구글 계정으로 로그인해 **유튜브 재생목록을 광고 없이 소리만** 재생하는 안드로이드 앱.
+
+화면 밖 WebView 로 youtube.com 을 구동하고, 광고는 응답 단계에서 제거한다.
+
+> YouTube Music 이 아니라 **순수 유튜브**를 쓴다.
+> YTM 은 무료 계정의 웹 재생을 Premium 뒤에 가둬 둔다 —— 실기기에서 `/musicpremium`
+> 강제 이동과 재생 1초 후 강제 정지를 확인했다. youtube.com 은 광고만 견디면
+> 무료로 재생되고, 그 광고를 우리가 없앤다.
 
 ---
 
@@ -9,21 +15,16 @@
 
 ### 1. Headless WebView 한 개
 
-`src/components/HeadlessYoutubeCore.tsx` 가 마운트하는 WebView **하나**가 전부다.
+`src/core/youtube/HeadlessYoutubeCore.tsx` 가 마운트하는 WebView **하나**가 전부다.
 평소에는 화면 밖(`left: -9999`)에서 오디오만 담당하고, 로그인할 때만 스타일을 바꿔
 전면으로 올라온다.
 
 > 로그인 전용 WebView 를 따로 두지 않는 이유: 인스턴스가 하나면 쿠키 동기화 문제도,
 > "로그인 후 N초 뒤 reload" 같은 타이밍 땜질도 애초에 생기지 않는다.
 
-User-Agent 는 상황에 따라 갈아 끼운다 (자세한 근거는 아래 3-1 참고).
-
-> ⚠️ 구글은 2023-07-24 부터 임베디드 WebView 로그인을 차단한다(`disallowed_useragent`).
-> UA 위장은 성공 확률을 올릴 뿐 **보장이 아니다.** 자세한 내용과 대안은 아래 "알려진 한계" 참고.
-
 ### 2. 광고 차단 — Brave / uBlock Origin 방식 이식
 
-`src/core/webview/scriptlets/AdBlockScriptlet.ts`
+`src/core/youtube/scriptlets/AdBlockScriptlet.ts`
 
 네트워크를 막는 게 아니라, **InnerTube 응답 JSON 에서 광고 편성 필드를 지운다.**
 플레이어는 "광고가 편성되지 않은 영상"으로 인식하므로 광고 영상 자체를 요청하지 않고,
@@ -33,10 +34,9 @@ User-Agent 는 상황에 따라 갈아 끼운다 (자세한 근거는 아래 3-1
 
 | 출처 | 규칙 |
 |---|---|
-| uBlockOrigin/uAssets `filters/filters.txt` | `music.youtube.com##+js(json-prune, playerResponse.adPlacements playerResponse.playerAds playerResponse.adSlots adPlacements playerAds adSlots important)` |
+| uBlockOrigin/uAssets `filters/filters.txt` | `##+js(json-prune, playerResponse.adPlacements playerResponse.playerAds playerResponse.adSlots adPlacements playerAds adSlots important)` |
 | uBlockOrigin/uAssets `filters/filters.txt` | `##+js(json-prune, entries.[-].command.reelWatchEndpoint.adClientParams.isAd)` |
-| brave/adblock-lists `brave-specific.txt` | `music.youtube.com##+js(brave-video-bg-play)` |
-| brave/adblock-lists `brave-specific.txt` | `music.youtube.com##+js(brave-disable-pageview-api)` |
+| brave/adblock-lists `brave-specific.txt` | `##+js(brave-video-bg-play)` |
 
 구현 방식:
 
@@ -45,21 +45,22 @@ User-Agent 는 상황에 따라 갈아 끼운다 (자세한 근거는 아래 3-1
 2. **인라인 응답** — `/watch` 직접 진입 시 HTML 에 박혀 오는 `ytInitialPlayerResponse` 는
    setter 를 걸어 대입 시점에 가지친다.
 3. **`brave-video-bg-play`** (MIT, mozilla/video-bg-play 기반) — 화면 밖 WebView 는
-   `document.hidden` 이 될 수 있고 그러면 YouTube 가 스스로 멈춘다. 가시성 API 를
+   `document.hidden` 이 될 수 있고 그러면 유튜브가 스스로 멈춘다. 가시성 API 를
    "항상 보이는 중"으로 고정하고, `_lact` 를 5분마다 갱신해 유휴 정지도 막는다.
 4. **최후 방어선** — 그래도 광고가 재생되면 스킵 버튼을 누르거나 `currentTime` 을
-   끝으로 밀어 즉시 종료한다.
+   끝으로 밀어 즉시 종료한다. 단 `ad-showing` 클래스만 믿지 않고 **실제 광고 UI 가
+   DOM 에 있을 때만** 실행한다 —— 클래스는 광고가 끝난 뒤에도 남아 있어서,
+   그것만 보고 스킵하면 멀쩡한 곡을 끝으로 밀어 버린다.
 5. **코스메틱 필터** — 프로모션 배너는 CSS 한 장으로 숨긴다. (매 틱 DOM 을 뒤지지 않는다)
 
 이 후킹들은 페이지 스크립트보다 **먼저** 걸려야 의미가 있으므로
 `injectedJavaScriptBeforeContentLoaded` 로 주입한다.
 
-> ⚠️ 광고 차단은 상대가 계속 바뀌는 영역이다. YouTube 가 응답 구조를 바꾸면
+> ⚠️ 광고 차단은 상대가 계속 바뀌는 영역이다. 유튜브가 응답 구조를 바꾸면
 > `PRUNE_PATHS` 를 위 필터 목록의 최신 규칙에 맞춰 갱신해야 한다.
 
-만약 YouTube 가 차단을 탐지해 재생을 막기 시작하면, 매니페스트 가지치기만 끄고
-"재생된 광고 스킵"은 유지할 수 있다. 실기기에서 A/B 로 확인해 본 결과 현재는
-가지치기가 재생을 막는 원인이 아니었지만, 안전판으로 남겨 둔다.
+유튜브가 차단을 탐지해 재생을 막기 시작하면, 매니페스트 가지치기만 끄고
+"재생된 광고 스킵"은 유지할 수 있다.
 
 ```ts
 new ScriptletRegistry([
@@ -68,81 +69,69 @@ new ScriptletRegistry([
 ]);
 ```
 
-### 3. /musicpremium 함정 (실기기 디버깅으로 밝혀낸 핵심)
+### 3. 인증 — SAPISIDHASH 를 직접 계산한다
 
-Premium 미가입 계정은 YouTube 가 **끊임없이 `/musicpremium` 업셀로 밀어낸다.**
-그 페이지에는 플레이어도 보관함도 없어서 앱 전체가 마비된다. 심지어 호스트까지
-`www.youtube.com` / `m.youtube.com` 으로 바뀌기 때문에, 도메인을 보고 동작하는
-로직이 통째로 조용히 꺼져 버린다.
+`src/core/youtube/scriptlets/BridgeScriptlet.ts`
 
-**해결책은 이동을 막는 것이다. 빠져나오려고 하면 안 된다.**
+유튜브 웹 클라이언트가 매 요청에 붙이는 인증 헤더를 똑같이 만든다.
 
-| 경로 | 대응 |
-|---|---|
-| 문서 이동 | 네이티브 `onShouldStartLoadWithRequest` 에서 `/musicpremium` 을 **거부** |
-| SPA 라우팅 | `history.pushState/replaceState` 후킹으로 해당 URL만 **무시** |
+```
+SAPISIDHASH <ts>_<SHA1(ts + " " + SAPISID + " " + origin)>
+```
 
-빠져나오려는 시도가 왜 실패하는지도 기록해 둔다.
+유튜브 자신도 브라우저에서 이 값을 계산하므로 SAPISID 쿠키는 JS 로 읽을 수 있다.
 
-- `location.href` 로 다른 주소를 찍으면 서버가 또 업셀로 되돌린다
-  → **1초마다 페이지가 재로드되는 무한 루프** (실기기에서 재현)
-- 업셀을 감지해 다른 화면으로 이동시키면, 방금 시작한 **재생 페이지를 스스로 떠나** 음악이 끊긴다
+처음에는 유튜브가 보내는 요청을 엿봐서 헤더를 훔쳤는데, 실기기에서 자주 실패했다
+(`authCaptured: false`). 직접 계산하면 남의 요청을 기다릴 필요가 없다.
 
-그래서 `navigate()` 에는 전체 로드 폴백을 두지 않고 SPA 이동만 재시도한다.
-남아 있는 `escapePremiumUpsell()` 은 위 두 방어를 모두 우회당했을 때만 도는
-최후의 보루라서, 연속 3틱 이상 갇혀 있고 재생 중이 아닐 때만 움직인다.
+이 덕분에 **화면을 이동하지 않고** 데이터를 가져온다 —— 탭을 눌러도 음악이 끊기지 않는
+이유가 이것이다.
 
-### 3-1. User-Agent 는 상황마다 다르다 (둘 다 필요하다)
-
-| 상황 | UA | 이유 |
-|---|---|---|
-| 로그인 | Android Chrome | 데스크톱 UA 면 구글이 임베디드 WebView 로 탐지해 차단 |
-| 재생 | 데스크톱 Chrome | **모바일 UA 면 YouTube 가 재생 1초 만에 정지**시키고 업셀로 유도 |
-
-둘 다 실기기 로그로 확인한 사실이다. 하나로 통일하면 반드시 한쪽이 깨진다.
-
-### 3-2. 재생 유지는 "의도"로 관리한다
-
-YouTube 는 비프리미엄 계정의 웹 재생을 몇 초마다 임의로 일시정지시킨다
-(`ended=false`, 광고 아님, 다시 `play()` 하면 이어서 정상 재생).
-
-그래서 "N초 동안 재생을 강제한다"는 시간 제한 방식으로는 부족하다.
-대신 `userWantsPlayback` 이라는 **의도 플래그**를 두고, 사용자가 직접 멈추기 전까지는
-일시정지될 때마다 이어서 재생한다. 60회 연속 실패하면 포기하고 UI 에 정지로 보여 준다.
-
-### 4. 브릿지 — DOM 스크래핑 대신 InnerTube 도청
-
-`src/core/webview/scriptlets/BridgeScriptlet.ts`
-
-화면 밖 WebView 의 YTM 은 리스트를 **가상화**한다. 그래서 보관함을 DOM 에서 긁으면
-항상 일부만 잡힌다. 대신 웹앱이 스스로 호출하는 `/youtubei/v1/*` 응답을 `fetch` 후킹으로
-가로채 원본 JSON 에서 읽는다.
+### 4. 데이터를 어디서 가져오는가
 
 | 데이터 | 출처 |
 |---|---|
-| 재생목록 | `/youtubei/v1/browse` (요청 본문의 `FEmusic_liked_playlists` 로 정확히 식별) |
-| 곡 제목·아티스트·앨범아트 | `/youtubei/v1/player` 의 `videoDetails` |
-| 재생 상태·재생 위치 | `<video>` 엘리먼트 이벤트 |
+| 내 재생목록 | InnerTube `browse` / `FEplaylist_aggregation` |
+| 좋아요·나중에 볼 목록 | `LL` / `WL` — 위 피드에 안 나와서 따로 조회해 앞에 붙인다 |
+| 재생목록 안의 영상 | **`/watch?list=<id>` 페이지 HTML 의 `ytInitialData`** |
+| 재생 중인 곡 정보 | InnerTube `/player` 의 `videoDetails` |
+| 계정 이름·사진 | InnerTube `account/account_menu` |
+| 재생 상태·위치 | `<video>` 엘리먼트 이벤트 |
 | 재생 제어 | `movie_player` 공식 API (`playVideo`/`nextVideo`/`seekTo` …) |
 | 로그인 여부 | `responseContext.mainAppWebResponseContext.loggedOut` + `Authorization` 헤더 |
 
-보관함은 한 발 더 나아가서, **화면 이동 없이 InnerTube 를 직접 호출한다.**
-YTM 자신이 보내는 요청에서 `Authorization: SAPISIDHASH` 헤더와 `context` 를 확보해 두었다가,
-필요할 때 `browseId: FEmusic_liked_playlists` 로 우리가 직접 POST 한다.
-SPA 라우터 구현에 의존하지 않고, 재생 중에도 끊기지 않는다.
+**영상 목록만 유독 HTML 을 긁는 이유**가 있다. 전부 실기기에서 확인한 결과다.
 
-로그인 판정에 DOM(`ytmusic-settings-button img`)이나 `ytcfg` 를 쓰지 않는 이유:
-레이아웃과 렌더 타이밍에 따라 붙었다 안 붙었다 해서 "로그인했는데 로그인 필요"로 뜬다.
-위 두 신호는 레이아웃과 무관하다.
+| 시도 | 결과 |
+|---|---|
+| InnerTube `browse` (`VL`+id) | 헤더만 오고 영상 목록이 통째로 없음 |
+| InnerTube `next` (playlistId) | HTTP 404 |
+| `/playlist?list=` 페이지 | 헤더만 있고 영상은 지연 로드 |
+| **`/watch?list=` 페이지** | ✅ 재생 큐가 통째로 들어 있음 |
+
+화면 이동이 아니라 `fetch` 로 HTML 만 받으므로 재생 중에도 안전하다.
+`ytInitialData` 는 문자열 안에 중괄호가 섞여 있어 정규식으로 자르면 깨진다.
+중괄호 짝을 세는 파서를 쓰고, 그 동작을 테스트로 고정해 두었다.
+
+로그인 판정에 DOM 이나 `ytcfg` 를 쓰지 않는 이유: 레이아웃과 렌더 타이밍에 따라
+붙었다 안 붙었다 해서 "로그인했는데 로그인 필요"로 뜬다. 위 두 신호는 레이아웃과 무관하다.
 
 상태는 **바뀔 때만** 보낸다. 1초 감시 틱은 값을 비교만 하고, 동일하면 메시지를 보내지 않는다.
 
-화면 전환은 가짜 `yt-simple-endpoint` 앵커를 클릭해 SPA 라우터만 속인다(전체 리로드 방지).
-2초 안에 URL 이 바뀌지 않으면 절대 주소로 폴백한다.
+### 5. User-Agent 는 상황마다 다르다 (둘 다 필요하다)
 
-### 4. 통신 계약
+| 상황 | UA | 이유 |
+|---|---|---|
+| 로그인 | Android Chrome | 데스크톱 UA 면 구글이 임베디드 WebView 로 탐지해 차단(`disallowed_useragent`) |
+| 재생 | 데스크톱 Chrome | 모바일 UA 면 유튜브가 모바일 웹 제약을 건다 |
 
-`src/core/bridge/BridgeTypes.ts` 의 `parseWebMessage()` 만이 웹 메시지를 해석한다.
+하나로 통일하면 반드시 한쪽이 깨진다.
+UA prop 이 바뀐 **다음**에 페이지를 이동해야 새 UA 가 적용되므로, 이동은 렌더가
+커밋된 뒤(effect)에 한다.
+
+### 6. 통신 계약
+
+`src/core/youtube/messageParser.ts` 만이 웹 메시지를 해석한다.
 웹에서 오는 값은 신뢰하지 않고 전부 타입 검증을 거친다.
 
 ---
@@ -169,40 +158,155 @@ npm test
 
 ---
 
-## 릴리스 APK 빌드
+## APK 만들어서 공유하기
 
-### 1. 서명 키 만들기 (최초 1회)
+주변 사람 몇 명에게 파일로 건네주는 것을 전제로 한다.
+Play 스토어 배포는 불가능하다 —— 유튜브 광고 우회는 YouTube 이용약관과 Play 정책
+위반이라 심사에서 거부된다.
+
+### 전제 조건
+
+| 필요한 것 | 확인 |
+|---|---|
+| JDK 17 | `java -version` |
+| Android SDK | `android/local.properties` 에 `sdk.dir=...` (Android Studio 를 깔면 자동 생성) |
+| 의존성 | `npm install` |
+
+---
+
+### 최초 1회 — 서명 키 만들기
+
+APK 는 서명돼야 설치된다. 키를 안 만들면 **debug 키로 조용히 서명되고 빌드는 성공한다.**
+그 키는 비밀번호가 `android` 로 공개돼 있어서, 남에게 줄 파일에 쓰면 안 된다.
 
 ```bash
-keytool -genkeypair -v -storetype PKCS12 -keystore android/app/ytmusicadfree-release.keystore -alias ytmusicadfree -keyalg RSA -keysize 2048 -validity 10000
+keytool -genkeypair -v -storetype PKCS12 -keystore android/app/release.keystore -alias ytmusicadfree -keyalg RSA -keysize 2048 -validity 10000
 ```
 
-### 2. `android/keystore.properties` 작성 (gitignore 대상)
+비밀번호와 이름·조직을 묻는다. 이름 같은 건 아무거나 넣어도 되지만
+**비밀번호는 반드시 기억해야 한다.**
+
+이어서 `android/keystore.properties` 를 만든다 (gitignore 되어 커밋되지 않는다):
 
 ```
-storeFile=ytmusicadfree-release.keystore
+storeFile=release.keystore
 storePassword=위에서_정한_비밀번호
 keyAlias=ytmusicadfree
 keyPassword=위에서_정한_비밀번호
 ```
 
-이 파일이 없으면 debug 키로 서명된다. 빌드는 되지만 배포용으로는 쓰면 안 된다.
+> ⚠️ **키스토어 파일과 비밀번호는 백업해 둘 것.**
+> 나중에 새 버전을 줄 때 키가 다르면, 받은 사람은 앱을 지우고 새로 깔아야 한다.
+> 잃어버리면 되돌릴 방법이 없다.
 
-### 3. 빌드
+---
+
+### WebStorm 에서 버튼 하나로 빌드하기
+
+실행 구성 두 개가 `.idea/runConfigurations/` 에 들어 있다.
+WebStorm 을 다시 열면 우측 상단 실행 구성 목록에 자동으로 뜬다.
+
+| 구성 | 하는 일 |
+|---|---|
+| **APK 빌드** | 릴리스 APK 생성 → 버전·서명 출력 → **바탕화면으로 복사** |
+| **APK 폰에 설치** | USB 로 연결된 폰에 설치 |
+
+목록에 안 보이면 **File → Reload All from Disk** 를 한 번 누르면 된다.
+
+직접 만들고 싶다면: 실행 구성 드롭다운 → **Edit Configurations…** → `+` → **npm**
+→ package.json 은 프로젝트 것, Command 는 `run`, Scripts 는 `apk` 를 고르면 된다.
+
+터미널에서는 이렇게 한다.
 
 ```bash
-cd android && ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+npm run apk
 ```
 
-결과물: `android/app/build/outputs/apk/release/app-release.apk`
+빌드가 끝나면 이런 결과가 나온다.
 
-`x86`/`x86_64` 는 에뮬레이터 전용이라 제외한다. 61MB → 31MB 로 줄어든다.
+```
+파일    .../app-release.apk
+크기    30.9 MB
+버전    1.0 (versionCode 1)
+서명    CN=내가_넣은_이름, ...
 
-> ⚠️ **키스토어는 반드시 백업할 것.** 한번 배포한 뒤 키를 바꾸면 기존 사용자는
-> 앱을 지우고 새로 설치해야만 업데이트할 수 있다. 되돌릴 방법이 없다.
+복사됨  /Users/<이름>/Desktop/APK/YTADFree/YTADFree-v1.0.apk
+        30.9 MB · versionCode 1
+```
 
-버전을 올릴 때는 `android/app/build.gradle` 의 `versionCode`(정수, 반드시 증가)와
-`versionName`(표시용 문자열)을 함께 수정한다.
+**서명 줄이 `CN=Android Debug` 면 아직 debug 키다.** `keystore.properties` 를 확인하고
+다시 빌드한다. 이 경우 경고 문구가 같이 출력된다.
+
+마지막에 **바탕화면의 `APK/YTADFree/` 폴더로 복사**된다. gradle 이 뱉는 자리는 경로가
+길고 파일명이 전부 `app-release.apk` 라 카톡으로 보낼 때 어떤 버전인지 알 수 없다.
+그래서 버전을 붙인 이름으로 따로 떨어뜨린다. 복사 위치를 바꾸려면
+`scripts/apk-copy.js` 의 `DEST_DIR` 만 고치면 된다.
+
+빌드가 꼬이면 한 번 청소한다.
+
+```bash
+npm run apk:clean
+```
+
+---
+
+### 내 폰에서 먼저 확인
+
+```bash
+npm run apk:install
+```
+
+`INSTALL_FAILED_UPDATE_INCOMPATIBLE` 가 뜨면 **서명이 다른 앱이 이미 깔려 있다는 뜻이다**
+(개발 중 쓰던 debug 빌드). 지우고 다시 설치한다.
+
+```bash
+adb uninstall com.ytmusicadfree
+```
+
+---
+
+### 파일 건네주기
+
+바탕화면 `APK/YTADFree/YTADFree-v1.0.apk` 를 그대로 보내면 된다.
+
+| 방법 | 비고 |
+|---|---|
+| 카카오톡 파일 전송 | 가장 간단. 31MB 라 무리 없다 |
+| 구글 드라이브 링크 | 여러 명에게 한 번에 |
+
+**받는 사람에게 미리 알려줄 것** —— 안 알려주면 십중팔구 설치를 못 한다.
+
+1. APK 를 누르면 "출처를 알 수 없는 앱" 경고가 뜬다 → **설정 → 이 출처 허용**
+2. 이어서 Play 프로텍트 경고가 뜬다 → **자세히 → 무시하고 설치**
+
+둘 다 Google 에 등록되지 않은 앱이면 무조건 나오는 경고다. 앱에 문제가 있어서가 아니다.
+
+---
+
+### 새 버전을 줄 때
+
+`android/app/build.gradle` 에서 **둘 다** 고친다.
+
+```gradle
+versionCode 2        // 정수. 반드시 증가. 안 올리면 폰이 업데이트를 거부한다
+versionName "1.1"    // 사람이 보는 문자열
+```
+
+같은 키로 서명했다면 받는 사람은 그냥 새 APK 를 눌러 덮어쓰면 된다.
+데이터(로그인 상태)도 유지된다.
+
+---
+
+### 자주 겪는 오류
+
+| 증상 | 원인과 해결 |
+|---|---|
+| `SDK location not found` | `android/local.properties` 에 `sdk.dir=/Users/<이름>/Library/Android/sdk` 추가 |
+| `keystore was tampered with` | `keystore.properties` 의 비밀번호가 틀렸다 |
+| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | 서명이 다른 앱이 깔려 있다. `adb uninstall com.ytmusicadfree` |
+| 실행하면 흰 화면 | JS 번들이 안 들어갔다. `npm run apk:clean` 후 재빌드 |
+| 바탕화면에 복사가 안 됨 | 빌드가 실패한 것이다. 위쪽 gradle 오류를 먼저 볼 것 |
+| WebStorm 에 실행 구성이 안 보임 | File → Reload All from Disk |
 
 ---
 
@@ -241,22 +345,17 @@ SPA 를 보관함 페이지로 이동시켰기 때문에 `/watch` 를 떠나며 
 - **구글 로그인 차단**: 가장 큰 위험 요소. 구글은 임베디드 WebView 로그인을 정책적으로
   막는다(`disallowed_useragent`). 탐지 신호는 ① UA 의 `wv` 토큰 ② `X-Requested-With` 헤더
   ③ User-Agent Client Hints 다. ①은 제거했고 ②는 WebView 111+ 가 기본적으로 보내지 않지만,
-  ③은 네이티브에서 제어할 수 없다.
-  - **Chrome Custom Tabs 로 로그인해 세션을 넘겨받는 방식은 불가능하다.** Custom Tabs 는
+  ③은 네이티브에서 제어할 수 없다. 지금은 통과하지만 구글이 조이면 언제든 막힐 수 있다.
+  - **Chrome Custom Tabs 로 로그인해 세션을 넘겨받는 우회는 불가능하다.** Custom Tabs 는
     Chrome 의 쿠키 저장소를 쓰고, 앱 WebView 는 앱 전용 `CookieManager` 를 쓴다. 격리되어 있다.
-  - **OAuth 도 대체재가 아니다.** OAuth 는 액세스 토큰을 줄 뿐, YTM 을 로그인 상태로 띄우는 데
+  - **OAuth 도 대체재가 아니다.** OAuth 는 액세스 토큰을 줄 뿐, 로그인 상태로 페이지를 띄우는 데
     필요한 `SAPISID` / `__Secure-3PSID` 웹 세션 쿠키를 주지 않는다.
-  - 근본 대안은 아키텍처 교체다. Custom Tabs + OAuth 로 **YouTube Data API v3** 에서 재생목록을
-    받고, 재생은 비로그인 IFrame Player 로 하는 방식. 대신 YTM 전용 "좋아요 표시한 음악(LM)"
-    같은 항목은 포기해야 한다.
-- **백그라운드 재생**: `RNCWebView.onHostPause()` 가 비어 있어 앱을 내려도 오디오는
-  계속 나온다. 다만 OS 가 프로세스를 회수하면 끊긴다. 확실히 하려면 Foreground Service
-  가 필요하다(네이티브 모듈 작업).
-- **미디어 알림 / 잠금화면 컨트롤**: 미구현. `MediaSession` 연동은 네이티브 작업이 필요하다.
-- **보관함 페이지네이션**: browse 응답의 첫 페이지만 읽는다. 재생목록이 아주 많으면
-  continuation 요청 처리가 추가로 필요하다.
-- **릴리스 서명**: `android/app/build.gradle` 의 release 가 아직 debug keystore 를 쓴다.
-  배포 전 별도 keystore 를 만들어 교체해야 한다.
+- **홈 화면·잠금 상태 재생**: 아직 안 된다. 원인과 시도한 것들은 위의
+  "백그라운드 재생 — 어디까지 되는가" 참고. 앱 안에서의 화면 전환은 끊기지 않는다.
+- **미디어 알림 컨트롤**: 알림은 뜨지만 재생/일시정지 버튼은 없다.
+  `MediaSession` 연동이 필요하다.
+- **목록 개수 제한**: 재생목록 영상은 시청 페이지의 재생 큐에서 읽으므로 대략 200개까지다.
+  그보다 긴 목록은 continuation 요청 처리가 추가로 필요하다.
 - **iOS**: 현재는 안드로이드만 대상으로 한다.
 
 ---
@@ -276,6 +375,7 @@ src/
 │       ├── HeadlessYoutubeCore.tsx   WebView 호스트 + 명령 API
 │       ├── useYoutubeSession.ts      ★ 엔진 <-> 앱 상태의 유일한 접점
 │       ├── messageParser.ts          웹 메시지 검증
+│       ├── playbackService.ts        포그라운드 서비스 제어
 │       ├── userAgent.ts
 │       └── scriptlets/               주입 스크립트
 │

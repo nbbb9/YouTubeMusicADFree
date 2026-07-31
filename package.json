@@ -7,7 +7,13 @@
     "ios": "react-native run-ios",
     "lint": "eslint .",
     "start": "react-native start",
-    "test": "jest"
+    "test": "jest",
+    "apk": "npm run apk:build && npm run apk:info && npm run apk:copy",
+    "apk:clean": "cd android && ./gradlew clean",
+    "apk:info": "node scripts/apk-info.js",
+    "apk:build": "cd android && ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a",
+    "apk:install": "adb install -r android/app/build/outputs/apk/release/app-release.apk",
+    "apk:copy": "node scripts/apk-copy.js"
   },
   "dependencies": {
     "nativewind": "^4.2.4",
