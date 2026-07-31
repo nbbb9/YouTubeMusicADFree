@@ -33,6 +33,10 @@ local.properties
 .cxx/
 *.keystore
 !debug.keystore
+*.jks
+keystore.properties
+*.apk
+*.aab
 .kotlin/
 
 # node.js
