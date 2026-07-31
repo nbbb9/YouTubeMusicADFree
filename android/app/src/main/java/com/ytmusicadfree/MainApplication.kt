@@ -14,8 +14,8 @@ class MainApplication : Application(), ReactApplication {
       context = applicationContext,
       packageList =
         PackageList(this).packages.apply {
-          // Packages that cannot be autolinked yet can be added manually here, for example:
-          // add(MyReactNativePackage())
+          // 이 앱 자체의 네이티브 모듈은 autolink 대상이 아니라 직접 등록한다.
+          add(PlaybackServicePackage())
         },
     )
   }

@@ -1,0 +1,346 @@
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+
+import {
+  EMPTY_PROFILE,
+  EMPTY_TRACK,
+  LIBRARY_TIMEOUT_MS,
+  PLAYBACK_NUDGE_MS,
+  SERVICE_STOP_DELAY_MS,
+  YT_ORIGIN,
+} from '@/config';
+import type {
+  Diagnostics,
+  Playlist,
+  PlaylistTracksPayload,
+  TrackState,
+  UserProfile,
+  YoutubeController,
+} from '@/types';
+
+import type {HeadlessYoutubeCoreProps} from './HeadlessYoutubeCore';
+import {
+  ensureNotificationPermission,
+  resumeWebViews,
+  startPlaybackService,
+  stopPlaybackService,
+} from './playbackService';
+
+/** 화면이 읽기만 하는 세션 상태. */
+export interface YoutubeSessionState {
+  track: TrackState;
+  profile: UserProfile;
+  playlists: Playlist[];
+  isLibraryLoading: boolean;
+  isSignInVisible: boolean;
+  adsBlocked: number;
+  diagnostics: Diagnostics | null;
+  /** 열어 본 재생목록의 곡 목록. 아직 안 열었으면 null. */
+  playlistTracks: PlaylistTracksPayload | null;
+  isPlaylistLoading: boolean;
+}
+
+/** 화면이 호출하는 동작. 어느 것도 WebView 를 직접 알지 못한다. */
+export interface YoutubeSessionActions {
+  toggle(): void;
+  next(): void;
+  prev(): void;
+  /** 재생목록을 처음 곡부터 재생한다(행 우측 재생 버튼). */
+  playPlaylist(playlistId: string): void;
+  /** 재생목록 안을 들여다본다. 재생 중인 곡은 건드리지 않는다(행 본문 탭). */
+  openPlaylist(playlist: Playlist): void;
+  /** 재생목록 상세에서 곡 하나를 골라 재생한다. */
+  playTrack(videoId: string, playlistId: string): void;
+  refreshLibrary(): void;
+  openSignIn(): void;
+  closeSignIn(): void;
+}
+
+export interface YoutubeSession {
+  state: YoutubeSessionState;
+  actions: YoutubeSessionActions;
+  /** HeadlessYoutubeCore 에 그대로 펼쳐 넣는다. visibleTopInset 만 따로 준다. */
+  coreProps: Omit<HeadlessYoutubeCoreProps, 'visibleTopInset'> & {
+    ref: React.RefObject<YoutubeController | null>;
+  };
+}
+
+/**
+ * WebView 재생 엔진과 앱 상태를 잇는 단일 지점.
+ *
+ * 화면 컴포넌트는 여기서 나온 state/actions 만 쓰면 되고, WebView·주입 스크립트·
+ * 로그인 리다이렉트 같은 사정은 전부 이 안에 갇힌다.
+ */
+export function useYoutubeSession(): YoutubeSession {
+  const controllerRef = useRef<YoutubeController | null>(null);
+  const libraryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /* 웹뷰 콜백은 렌더 사이클 밖에서 오므로 최신 값을 ref 로 따로 들고 있는다. */
+  const signInVisibleRef = useRef(false);
+  const lastUrlRef = useRef('');
+
+  const [track, setTrack] = useState<TrackState>(EMPTY_TRACK);
+  const [profile, setProfile] = useState<UserProfile>(EMPTY_PROFILE);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [isLibraryLoading, setLibraryLoading] = useState(false);
+  const [isSignInVisible, setSignInVisible] = useState(false);
+  const [adsBlocked, setAdsBlocked] = useState(0);
+  const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
+  const [playlistTracks, setPlaylistTracks] = useState<PlaylistTracksPayload | null>(null);
+  const [isPlaylistLoading, setPlaylistLoading] = useState(false);
+
+  const clearLibraryTimer = useCallback(() => {
+    if (libraryTimer.current) {
+      clearTimeout(libraryTimer.current);
+      libraryTimer.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearLibraryTimer, [clearLibraryTimer]);
+
+  /* ── 엔진 -> 앱 ──────────────────────────────────────────── */
+
+  const handleLibrary = useCallback(
+    (next: Playlist[]) => {
+      clearLibraryTimer();
+      setLibraryLoading(false);
+      setPlaylists(next);
+    },
+    [clearLibraryTimer],
+  );
+
+  const handleProfile = useCallback((next: UserProfile) => {
+    setProfile(next);
+    // 로그인이 끝나면 오버레이를 닫는다. 실제 페이지 이동은 아래 effect 가 맡는다.
+    if (signInVisibleRef.current && next.isLoggedIn) {
+      signInVisibleRef.current = false;
+      setSignInVisible(false);
+    }
+  }, []);
+
+  /*
+   * 구글 로그인 플로우가 끝나면 continue 파라미터를 따라 YTM 으로 되돌아온다.
+   * 그 시점이 오버레이를 닫아야 할 순간이다. 로그인 성공 여부와 무관하게
+   * "구글 도메인을 벗어났다"는 사실만으로 판단하므로 놓칠 일이 없다.
+   */
+  const handleNavigate = useCallback((url: string) => {
+    lastUrlRef.current = url;
+    if (signInVisibleRef.current && url.startsWith(YT_ORIGIN)) {
+      signInVisibleRef.current = false;
+      setSignInVisible(false);
+    }
+  }, []);
+
+  const handlePlaylistTracks = useCallback((payload: PlaylistTracksPayload) => {
+    setPlaylistLoading(false);
+    setPlaylistTracks(payload);
+  }, []);
+
+  const handleReady = useCallback(() => {
+    controllerRef.current?.resync();
+  }, []);
+
+  /*
+   * 재생 중에만 포그라운드 서비스를 띄운다.
+   *
+   * 소리는 WebView 가 내지만, 화면을 끄거나 홈으로 나가면 OS 가 프로세스를
+   * 회수하면서 WebView 째로 죽여 버린다. 서비스가 떠 있으면 그 대상에서 빠진다.
+   * 곡 정보를 같이 넘겨 잠금화면 알림에 무엇이 재생 중인지 보이게 한다.
+   *
+   * 정지 시 곧바로 내리지 않고 잠깐 기다리는 이유:
+   * 백그라운드로 나가는 순간 유튜브가 한 번 일시정지를 걸고 우리가 곧바로
+   * 되살리는데(enforcePlayback), 그때마다 서비스를 껐다 켜면 알림이 깜빡이고
+   * 하필 그 짧은 틈에 프로세스가 회수될 수도 있다.
+   */
+  const stopServiceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const cancelPendingStop = () => {
+      if (stopServiceTimer.current) {
+        clearTimeout(stopServiceTimer.current);
+        stopServiceTimer.current = null;
+      }
+    };
+
+    if (track.isPlaying) {
+      cancelPendingStop();
+      startPlaybackService(track.title, track.artist);
+      return;
+    }
+
+    if (!stopServiceTimer.current) {
+      stopServiceTimer.current = setTimeout(() => {
+        stopServiceTimer.current = null;
+        stopPlaybackService();
+      }, SERVICE_STOP_DELAY_MS);
+    }
+
+    return cancelPendingStop;
+  }, [track.isPlaying, track.title, track.artist]);
+
+  /*
+   * 백그라운드 재생 유지.
+   *
+   * 앱이 뒤로 가면 크로미움이 웹뷰의 setInterval 을 얼려 버린다. 그래서 유튜브가
+   * 건 일시정지를 웹뷰 스스로는 풀지 못한다(실기기 로그: 홈으로 나간 뒤 t=161 에서
+   * 멈춘 채 복구 없음). RN 타이머는 얼지 않으므로 여기서 대신 찔러 준다.
+   *
+   * "사용자가 재생을 원하는가"는 앱이 들고 있어야 한다. 웹뷰가 보고하는
+   * isPlaying 은 백그라운드에서 갱신이 멈추므로 판단 근거가 될 수 없다.
+   */
+  const wantsPlaybackRef = useRef(false);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!wantsPlaybackRef.current) {
+        return;
+      }
+      /* 순서가 중요하다: 먼저 네이티브로 파이프라인을 깨우고, 그 다음 play() 를 건다. */
+      resumeWebViews();
+      controllerRef.current?.nudge();
+    }, PLAYBACK_NUDGE_MS);
+
+    return () => clearInterval(timer);
+  }, []);
+
+  /* 알림 권한은 첫 렌더에 한 번만 물어본다. 거부해도 재생 자체는 된다. */
+  useEffect(() => {
+    ensureNotificationPermission().catch(() => {});
+  }, []);
+
+  /* 앱이 완전히 종료될 때 알림이 남지 않도록 정리한다. */
+  useEffect(() => stopPlaybackService, []);
+
+  /* ── 앱 -> 엔진 ──────────────────────────────────────────── */
+
+  const refreshLibrary = useCallback(() => {
+    controllerRef.current?.openLibrary();
+    setLibraryLoading(true);
+    clearLibraryTimer();
+    libraryTimer.current = setTimeout(() => setLibraryLoading(false), LIBRARY_TIMEOUT_MS);
+  }, [clearLibraryTimer]);
+
+  const openSignIn = useCallback(() => {
+    signInVisibleRef.current = true;
+    setSignInVisible(true);
+  }, []);
+
+  const closeSignIn = useCallback(() => {
+    signInVisibleRef.current = false;
+    setSignInVisible(false);
+  }, []);
+
+  /*
+   * 페이지 이동은 반드시 렌더가 커밋된 "다음"에 해야 한다.
+   * 로그인 여부에 따라 WebView 의 User-Agent 가 달라지는데, prop 이 적용되기 전에
+   * 이동해 버리면 이전 UA 로 요청이 나가 구글에 차단당한다.
+   */
+  const didMount = useRef(false);
+  useEffect(() => {
+    if (!didMount.current) {
+      didMount.current = true;
+      return;
+    }
+
+    if (isSignInVisible) {
+      controllerRef.current?.openSignIn();
+      return;
+    }
+
+    /*
+     * 로그인이 정상적으로 끝났다면 구글의 continue 리다이렉트가 이미 YTM 으로
+     * 데려다 놓은 상태다. 여기서 또 이동시키면 마지막 Set-Cookie 가 오기 전에
+     * 페이지를 갈아엎어 세션이 날아갈 수 있다. 아직 구글에 남아 있을 때만 되돌린다.
+     */
+    if (!lastUrlRef.current.startsWith(YT_ORIGIN)) {
+      controllerRef.current?.goHome();
+    }
+  }, [isSignInVisible]);
+
+  const openPlaylist = useCallback((playlist: Playlist) => {
+    /* 이전 목록을 지워 두어야 다른 재생목록의 곡이 잠깐 보이는 일이 없다. */
+    setPlaylistTracks(null);
+    setPlaylistLoading(true);
+    controllerRef.current?.openPlaylist(playlist.id);
+  }, []);
+
+  const actions = useMemo<YoutubeSessionActions>(
+    () => ({
+      /* 재생/정지 의도는 여기서만 바뀐다. 백그라운드 복구가 이 값을 본다. */
+      toggle: () => {
+        wantsPlaybackRef.current = !wantsPlaybackRef.current;
+        controllerRef.current?.toggle();
+      },
+      next: () => {
+        wantsPlaybackRef.current = true;
+        controllerRef.current?.next();
+      },
+      prev: () => {
+        wantsPlaybackRef.current = true;
+        controllerRef.current?.prev();
+      },
+      playPlaylist: playlistId => {
+        wantsPlaybackRef.current = true;
+        controllerRef.current?.playPlaylist(playlistId);
+      },
+      openPlaylist,
+      playTrack: (videoId, playlistId) => {
+        wantsPlaybackRef.current = true;
+        controllerRef.current?.playTrack(videoId, playlistId);
+      },
+      refreshLibrary,
+      openSignIn,
+      closeSignIn,
+    }),
+    [openPlaylist, refreshLibrary, openSignIn, closeSignIn],
+  );
+
+  const state = useMemo<YoutubeSessionState>(
+    () => ({
+      track,
+      profile,
+      playlists,
+      isLibraryLoading,
+      isSignInVisible,
+      adsBlocked,
+      diagnostics,
+      playlistTracks,
+      isPlaylistLoading,
+    }),
+    [
+      track,
+      profile,
+      playlists,
+      isLibraryLoading,
+      isSignInVisible,
+      adsBlocked,
+      diagnostics,
+      playlistTracks,
+      isPlaylistLoading,
+    ],
+  );
+
+  const coreProps = useMemo(
+    () => ({
+      ref: controllerRef,
+      visible: isSignInVisible,
+      onTrack: setTrack,
+      onProfile: handleProfile,
+      onLibrary: handleLibrary,
+      onPlaylistTracks: handlePlaylistTracks,
+      onAdBlocked: setAdsBlocked,
+      onDiagnostics: setDiagnostics,
+      onNavigate: handleNavigate,
+      onReady: handleReady,
+    }),
+    [
+      isSignInVisible,
+      handleProfile,
+      handleLibrary,
+      handlePlaylistTracks,
+      handleNavigate,
+      handleReady,
+    ],
+  );
+
+  return {state, actions, coreProps};
+}

@@ -1,0 +1,16 @@
+<component name="ProjectRunConfigurationManager">
+  <!--
+    빌드된 APK 를 USB 로 연결된 폰에 설치한다.
+    "서명이 다르다"는 오류가 나면 먼저 adb uninstall com.ytmusicadfree 를 실행할 것.
+  -->
+  <configuration default="false" name="APK 폰에 설치" type="js.build_tools.npm" nameIsGenerated="false">
+    <package-json value="$PROJECT_DIR$/package.json" />
+    <command value="run" />
+    <scripts>
+      <script value="apk:install" />
+    </scripts>
+    <node-interpreter value="project" />
+    <envs />
+    <method v="2" />
+  </configuration>
+</component>
