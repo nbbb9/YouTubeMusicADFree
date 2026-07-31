@@ -1,5 +1,5 @@
 import React from 'react';
-import {Text, TouchableOpacity, View} from 'react-native';
+import {Image, Text, TouchableOpacity, View} from 'react-native';
 
 import {PillButton, useTheme} from '@/design';
 import type {UserProfile} from '@/types';
@@ -21,13 +21,31 @@ export const AppHeader = ({profile, adsBlocked, onSignInPress}: AppHeaderProps) 
 
   return (
     <View className="flex-row justify-between items-center px-5 pt-2 pb-4">
-      <View className="flex-1 mr-3">
-        <Text className="text-content text-xl font-bold" numberOfLines={1}>
-          {label}
-        </Text>
-        {adsBlocked > 0 ? (
-          <Text className="text-success text-xs mt-0.5">광고 {adsBlocked}건 차단됨</Text>
+      <View className="flex-row items-center flex-1 mr-3">
+        {profile.isLoggedIn ? (
+          /*
+           * 사진이 아직 안 왔을 때도 같은 크기의 자리를 잡아 둔다.
+           * 그래야 사진이 도착하는 순간 옆의 이름이 밀리지 않는다.
+           */
+          <View className="w-10 h-10 rounded-full mr-3 bg-surface overflow-hidden">
+            {profile.avatarUrl ? (
+              <Image
+                source={{uri: profile.avatarUrl}}
+                className="w-10 h-10"
+                accessibilityIgnoresInvertColors
+              />
+            ) : null}
+          </View>
         ) : null}
+
+        <View className="flex-1">
+          <Text className="text-content text-xl font-bold" numberOfLines={1}>
+            {label}
+          </Text>
+          {adsBlocked > 0 ? (
+            <Text className="text-success text-xs mt-0.5">광고 {adsBlocked}건 차단됨</Text>
+          ) : null}
+        </View>
       </View>
 
       <TouchableOpacity
@@ -39,10 +57,7 @@ export const AppHeader = ({profile, adsBlocked, onSignInPress}: AppHeaderProps) 
         <Text className="text-base">{isDark ? '☀️' : '🌙'}</Text>
       </TouchableOpacity>
 
-      <PillButton
-        label={profile.isLoggedIn ? '계정 전환' : '로그인'}
-        onPress={onSignInPress}
-      />
+      <PillButton label={profile.isLoggedIn ? '계정 전환' : '로그인'} onPress={onSignInPress} />
     </View>
   );
 };
