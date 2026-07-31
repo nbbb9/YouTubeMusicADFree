@@ -25,7 +25,10 @@ DerivedData
 # Android/IntelliJ
 #
 build/
-.idea
+.idea/*
+# 실행 구성은 공유해도 되는 프로젝트 설정이라 예외로 둔다.
+# (디렉터리 자체를 제외하면 하위 예외가 먹지 않으므로 .idea/* 로 써야 한다)
+!.idea/runConfigurations/
 .gradle
 local.properties
 *.iml
