@@ -4,7 +4,7 @@ import React from 'react';
 import {StatusBar} from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 
-import {colors} from '@/design';
+import {useTheme} from '@/design';
 
 import {AppShell} from './AppShell';
 
@@ -15,8 +15,23 @@ import {AppShell} from './AppShell';
 export default function App() {
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle="light-content" backgroundColor={colors.canvas} />
+      <ThemedStatusBar />
       <AppShell />
     </SafeAreaProvider>
   );
 }
+
+/**
+ * StatusBar 는 클래스로 색을 줄 수 없어 토큰 값을 직접 넘겨야 한다.
+ * useTheme 이 훅이라 별도 컴포넌트로 분리했다.
+ */
+const ThemedStatusBar = () => {
+  const {colors, isDark} = useTheme();
+
+  return (
+    <StatusBar
+      barStyle={isDark ? 'light-content' : 'dark-content'}
+      backgroundColor={colors.canvas}
+    />
+  );
+};

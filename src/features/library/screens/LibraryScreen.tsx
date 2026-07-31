@@ -12,7 +12,10 @@ interface LibraryScreenProps {
   isLoading: boolean;
   isLoggedIn: boolean;
   diagnostics: Diagnostics | null;
-  onSelect(playlist: Playlist): void;
+  /** 행 본문 탭 — 곡 목록을 연다. */
+  onOpen(playlist: Playlist): void;
+  /** 우측 재생 버튼 탭 — 첫 곡부터 재생한다. */
+  onPlay(playlist: Playlist): void;
   onRefresh(): void;
 }
 
@@ -21,12 +24,15 @@ export const LibraryScreen = ({
   isLoading,
   isLoggedIn,
   diagnostics,
-  onSelect,
+  onOpen,
+  onPlay,
   onRefresh,
 }: LibraryScreenProps) => {
   const renderItem = useCallback(
-    ({item}: {item: Playlist}) => <PlaylistRow playlist={item} onSelect={onSelect} />,
-    [onSelect],
+    ({item}: {item: Playlist}) => (
+      <PlaylistRow playlist={item} onOpen={onOpen} onPlay={onPlay} />
+    ),
+    [onOpen, onPlay],
   );
 
   const renderEmpty = useCallback(
@@ -52,13 +58,13 @@ export const LibraryScreen = ({
       keyExtractor={item => item.id}
       renderItem={renderItem}
       ListHeaderComponent={
-        <Text className="text-content text-2xl font-bold mb-5">내 보관함</Text>
+        <Text className="text-content text-3xl font-bold mb-5">내 보관함</Text>
       }
       ListEmptyComponent={renderEmpty}
       ListFooterComponent={renderFooter}
       refreshing={isLoading && playlists.length > 0}
       onRefresh={onRefresh}
-      contentContainerClassName="px-4 pt-4 pb-32"
+      contentContainerClassName="px-4 pt-2 pb-32"
       className="flex-1"
     />
   );

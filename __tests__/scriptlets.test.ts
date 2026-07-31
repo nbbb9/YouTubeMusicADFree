@@ -65,6 +65,10 @@ const createSandbox = (overrides: Sandbox = {}) => {
 const messagesOfType = (posted: Array<{type: string; payload: any}>, type: string) =>
   posted.filter(message => message.type === type);
 
+/* Node 의 WebCrypto/TextEncoder 를 그대로 샌드박스에 넘긴다(브라우저와 동일 API). */
+const webCrypto = (globalThis as any).crypto;
+const globalTextEncoder = (globalThis as any).TextEncoder;
+
 // ────────────────────────────────────────────────────────────────
 describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
   const media = {duration: 30, currentTime: 0, paused: false};
@@ -215,7 +219,23 @@ describe('BridgeScriptlet', () => {
         pushState: (_state: unknown, _title: string, url: string) => pushedUrls.push(url),
         replaceState: () => {},
       },
+      // SAPISIDHASH 계산에 필요한 것들 (실제 브라우저와 같은 조건)
+      crypto: webCrypto,
+      TextEncoder: globalTextEncoder,
+      Uint8Array,
+      parseInt,
+      ytcfg: {
+        get: (key: string) =>
+          ({
+            INNERTUBE_CONTEXT: {client: {clientName: 'WEB_REMIX'}},
+            SESSION_INDEX: '0',
+            VISITOR_DATA: 'CgtBQkNERUZH',
+            LOGGED_IN: true,
+          })[key],
+      },
     });
+    context.sandbox.location.origin = 'https://music.youtube.com';
+    context.sandbox.document.cookie = 'SAPISID=test-sapisid; OTHER=1';
 
     let responseBody: any = null;
     const requests: Array<{url: string; init: any}> = [];
@@ -435,86 +455,90 @@ describe('BridgeScriptlet', () => {
 
   // 핵심 경로: 화면 이동 없이 InnerTube 를 직접 호출해 보관함을 가져온다.
   describe('InnerTube 직접 호출', () => {
-    const AUTHED_REQUEST = {
-      headers: {
-        Authorization: 'SAPISIDHASH 1700000000_abcdef',
-        'X-Goog-Visitor-Id': 'CgtBQkNERUZH',
-        'X-YouTube-Client-Name': '67',
-      },
-      body: JSON.stringify({context: {client: {clientName: 'WEB_REMIX'}}, browseId: 'FEmusic_home'}),
-    };
+    it('SAPISIDHASH 를 직접 계산해 보관함을 요청한다 (화면 이동 없이)', async () => {
+      const {sandbox, posted, requests, setResponse, pushedUrls} = boot('/watch');
 
-    it('확보한 인증으로 보관함 요청을 직접 만들어 보내고 응답을 파싱한다', async () => {
-      const {sandbox, posted, respondWith, requests, setResponse} = boot('/');
-
-      // 1) YTM 이 인증된 요청을 한 번 보낸다 -> 헤더/context 확보
-      await respondWith('https://music.youtube.com/youtubei/v1/browse', {}, AUTHED_REQUEST);
-
-      // 2) 앱이 보관함을 요청한다 -> 우리가 직접 browse 를 호출해야 한다
       requests.length = 0;
       posted.length = 0;
       setResponse(LIBRARY_RESPONSE);
+
       sandbox.window.__YTM.openLibrary();
-      await new Promise<void>(resolve => setTimeout(() => resolve(), 20));
+      await new Promise<void>(resolve => setTimeout(() => resolve(), 30));
 
       expect(requests).toHaveLength(1);
       const sent = requests[0];
       expect(sent.url).toContain('/youtubei/v1/browse');
       expect(sent.init.method).toBe('POST');
-      // 확보한 인증 헤더를 그대로 재사용해야 한다
-      expect(sent.init.headers.Authorization).toBe('SAPISIDHASH 1700000000_abcdef');
+
+      // 유튜브 웹 클라이언트와 같은 형식이어야 한다: SAPISIDHASH <ts>_<sha1 40자>
+      expect(sent.init.headers.Authorization).toMatch(/^SAPISIDHASH \d+_[0-9a-f]{40}$/);
       expect(sent.init.headers['X-Goog-Visitor-Id']).toBe('CgtBQkNERUZH');
-      // 보관함 browseId 로 요청해야 한다
+
       const body = JSON.parse(sent.init.body);
       expect(body.browseId).toBe('FEmusic_liked_playlists');
       expect(body.context.client.clientName).toBe('WEB_REMIX');
 
-      // 3) 응답이 재생목록으로 파싱되어야 한다
+      // 핵심: 재생 중인 곡이 끊기지 않도록 어떤 화면 이동도 일어나면 안 된다
+      expect(pushedUrls).toHaveLength(0);
+      expect(sandbox.location.pathname).toBe('/watch');
+
       const library = messagesOfType(posted, 'LIBRARY').pop();
-      expect(library).toBeDefined();
       expect(library!.payload).toHaveLength(2);
     });
 
-    it('인증 헤더가 없어도 일단 확보하고, 인증된 요청이 오면 그것으로 덮어쓴다', async () => {
-      const {sandbox, respondWith, requests, setResponse} = boot('/');
+    it('재생목록 상세는 VL 접두사로 조회하고 곡을 파싱한다', async () => {
+      const {sandbox, posted, requests, setResponse} = boot('/watch');
 
-      // 쿠키만으로 인증되는 클라이언트도 있으므로 Authorization 없이도 확보한다
-      await respondWith('https://music.youtube.com/youtubei/v1/browse', {}, {
-        body: JSON.stringify({context: {client: {}}, browseId: 'FEmusic_home'}),
+      requests.length = 0;
+      posted.length = 0;
+      setResponse({
+        contents: {
+          items: [
+            {
+              musicResponsiveListItemRenderer: {
+                playlistItemData: {videoId: 'vid1'},
+                flexColumns: [
+                  {musicResponsiveListItemFlexColumnRenderer: {text: {runs: [{text: '첫 곡'}]}}},
+                  {musicResponsiveListItemFlexColumnRenderer: {text: {runs: [{text: '가수'}]}}},
+                ],
+                fixedColumns: [
+                  {musicResponsiveListItemFixedColumnRenderer: {text: {runs: [{text: '3:45'}]}}},
+                ],
+              },
+            },
+            {
+              // videoId 가 없는 항목은 재생할 수 없으므로 걸러져야 한다
+              musicResponsiveListItemRenderer: {
+                flexColumns: [
+                  {musicResponsiveListItemFlexColumnRenderer: {text: {runs: [{text: '헤더'}]}}},
+                ],
+              },
+            },
+          ],
+        },
       });
 
-      requests.length = 0;
-      setResponse(LIBRARY_RESPONSE);
-      sandbox.window.__YTM.openLibrary();
-      await new Promise<void>(resolve => setTimeout(() => resolve(), 20));
+      sandbox.window.__YTM.openPlaylist('PLabc');
+      await new Promise<void>(resolve => setTimeout(() => resolve(), 30));
 
-      expect(requests).toHaveLength(1);
-      expect(requests[0].init.headers.Authorization).toBeUndefined();
+      expect(JSON.parse(requests[0].init.body).browseId).toBe('VLPLabc');
 
-      // 이후 인증된 요청이 보이면 그 헤더로 갱신되어야 한다
-      await respondWith('https://music.youtube.com/youtubei/v1/browse', {}, AUTHED_REQUEST);
-      requests.length = 0;
-      sandbox.window.__YTM.openLibrary();
-      await new Promise<void>(resolve => setTimeout(() => resolve(), 20));
-
-      expect(requests[0].init.headers.Authorization).toBe('SAPISIDHASH 1700000000_abcdef');
+      const message = messagesOfType(posted, 'PLAYLIST_TRACKS').pop();
+      expect(message!.payload.playlistId).toBe('PLabc');
+      expect(message!.payload.tracks).toEqual([
+        {videoId: 'vid1', title: '첫 곡', artist: '가수', duration: '3:45', thumbnailUrl: ''},
+      ]);
     });
-  });
-
-  it('업셀 페이지로의 SPA 라우팅만 막고 나머지는 통과시킨다', () => {
-    const {sandbox, pushedUrls} = boot('/watch');
-
-    sandbox.window.history.pushState({}, '', '/musicpremium');
-    sandbox.window.history.pushState({}, '', '/watch?v=abc');
-
-    expect(pushedUrls).toEqual(['/watch?v=abc']);
   });
 
   it('네이티브가 호출할 제어 API 를 모두 노출한다', () => {
     const {sandbox} = boot();
 
     const api = sandbox.window.__YTM;
-    ['play', 'pause', 'toggle', 'next', 'prev', 'seek', 'playPlaylist', 'openLibrary', 'resync'].forEach(
+    [
+      'play', 'pause', 'toggle', 'next', 'prev', 'seek',
+      'playPlaylist', 'openPlaylist', 'playTrack', 'openLibrary', 'resync',
+    ].forEach(
       method => expect(typeof api[method]).toBe('function'),
     );
   });

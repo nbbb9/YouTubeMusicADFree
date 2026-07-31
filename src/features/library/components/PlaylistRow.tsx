@@ -5,45 +5,66 @@ import type {Playlist} from '@/types';
 
 interface PlaylistRowProps {
   playlist: Playlist;
-  onSelect(playlist: Playlist): void;
+  /** 행 본문 탭 — 목록 안을 들여다본다. */
+  onOpen(playlist: Playlist): void;
+  /** 우측 재생 버튼 탭 — 첫 곡부터 바로 재생한다. */
+  onPlay(playlist: Playlist): void;
 }
 
-export const PlaylistRow = ({playlist, onSelect}: PlaylistRowProps) => {
-  const handlePress = useCallback(() => onSelect(playlist), [onSelect, playlist]);
+/**
+ * 터치 영역이 둘로 나뉜다.
+ *
+ *   [ 썸네일  제목/부제        ] [ ▶ ]
+ *     └ onOpen (곡 목록 보기)     └ onPlay (바로 재생)
+ *
+ * 재생 버튼을 바깥 TouchableOpacity 안에 겹쳐 두면 두 핸들러가 같이 터지므로,
+ * 형제로 나란히 두고 각자 터치를 받게 한다.
+ */
+export const PlaylistRow = ({playlist, onOpen, onPlay}: PlaylistRowProps) => {
+  const handleOpen = useCallback(() => onOpen(playlist), [onOpen, playlist]);
+  const handlePlay = useCallback(() => onPlay(playlist), [onPlay, playlist]);
 
   return (
-    <TouchableOpacity
-      onPress={handlePress}
-      activeOpacity={0.7}
-      accessibilityRole="button"
-      accessibilityLabel={`${playlist.title} 재생`}
-      className="flex-row items-center mb-3 p-3 bg-surface rounded-card">
-      {playlist.thumbnailUrl ? (
-        <Image
-          source={{uri: playlist.thumbnailUrl}}
-          className="w-14 h-14 rounded-lg bg-surfaceRaised"
-          resizeMode="cover"
-          accessibilityIgnoresInvertColors
-        />
-      ) : (
-        <View className="w-14 h-14 rounded-lg bg-surfaceRaised" />
-      )}
+    <View className="flex-row items-center mb-2 pr-3 bg-surface rounded-card overflow-hidden">
+      <TouchableOpacity
+        onPress={handleOpen}
+        activeOpacity={0.6}
+        accessibilityRole="button"
+        accessibilityLabel={`${playlist.title} 곡 목록 열기`}
+        className="flex-1 flex-row items-center p-3">
+        {playlist.thumbnailUrl ? (
+          <Image
+            source={{uri: playlist.thumbnailUrl}}
+            className="w-14 h-14 rounded-lg bg-surfaceRaised"
+            resizeMode="cover"
+            accessibilityIgnoresInvertColors
+          />
+        ) : (
+          <View className="w-14 h-14 rounded-lg bg-surfaceRaised" />
+        )}
 
-      <View className="flex-1 ml-4 mr-2">
-        <Text className="text-content text-base font-semibold" numberOfLines={1}>
-          {playlist.title}
-        </Text>
-        {playlist.subtitle ? (
-          <Text className="text-contentSubtle text-xs mt-1" numberOfLines={1}>
-            {playlist.subtitle}
+        <View className="flex-1 ml-4">
+          <Text className="text-content text-base font-semibold" numberOfLines={1}>
+            {playlist.title}
           </Text>
-        ) : null}
-      </View>
+          {playlist.subtitle ? (
+            <Text className="text-contentSubtle text-xs mt-1" numberOfLines={1}>
+              {playlist.subtitle}
+            </Text>
+          ) : null}
+        </View>
+      </TouchableOpacity>
 
-      {/* 행 전체가 이미 버튼이라 여기는 시각적 표시만 한다(중첩 터치 방지). */}
-      <View className="w-10 h-10 bg-accent rounded-full items-center justify-center">
+      <TouchableOpacity
+        onPress={handlePlay}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel={`${playlist.title} 재생`}
+        // 히트 영역을 넉넉히 잡아 손가락으로도 정확히 눌린다.
+        hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
+        className="w-11 h-11 bg-accent rounded-full items-center justify-center">
         <Text className="text-onAccent font-bold">▶</Text>
-      </View>
-    </TouchableOpacity>
+      </TouchableOpacity>
+    </View>
   );
 };

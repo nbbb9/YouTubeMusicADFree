@@ -9,7 +9,17 @@ export interface YoutubeController {
   next(): void;
   prev(): void;
   seek(seconds: number): void;
+  /** 재생목록을 처음 곡부터 재생한다. */
   playPlaylist(playlistId: string): void;
+  /** 재생목록 안의 곡 목록만 가져온다(재생하지 않는다). */
+  openPlaylist(playlistId: string): void;
+  /** 재생목록 안의 특정 곡부터 재생한다. */
+  playTrack(videoId: string, playlistId: string): void;
+  /**
+   * 백그라운드에서 멈춘 재생을 이어 붙인다.
+   * 웹뷰의 타이머가 얼어 있어도 동작하도록 앱 쪽 타이머가 주기적으로 호출한다.
+   */
+  nudge(): void;
   openLibrary(): void;
   goHome(): void;
   openSignIn(): void;

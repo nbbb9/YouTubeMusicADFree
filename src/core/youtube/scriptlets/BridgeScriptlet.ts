@@ -271,7 +271,103 @@ export class BridgeScriptlet implements IScriptlet {
    * 화면 이동이 전혀 없으므로 재생 중에도 안전하고, 레이아웃과도 무관하다.
    * ================================================================== */
 
-  var innertube = null;   /* { origin, headers, context } */
+  var innertube = null;   /* 캡처 폴백용. ytcfg 를 못 읽는 상황에서만 쓴다. */
+
+  /** document.cookie 에서 한 건을 꺼낸다. 없으면 빈 문자열. */
+  function readCookie(name) {
+    var parts = String(document.cookie || '').split('; ');
+    for (var i = 0; i < parts.length; i++) {
+      var eq = parts[i].indexOf('=');
+      if (eq > 0 && parts[i].substring(0, eq) === name) {
+        return parts[i].substring(eq + 1);
+      }
+    }
+    return '';
+  }
+
+  function toHex(buffer) {
+    var bytes = new Uint8Array(buffer);
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) {
+      var part = bytes[i].toString(16);
+      out += part.length === 1 ? '0' + part : part;
+    }
+    return out;
+  }
+
+  /**
+   * 유튜브 웹 클라이언트가 매 요청에 붙이는 인증 헤더를 똑같이 만든다.
+   *
+   *   SAPISIDHASH <ts>_<SHA1(ts + " " + SAPISID + " " + origin)>
+   *
+   * 유튜브 자신도 브라우저에서 이 값을 계산하므로 SAPISID 쿠키는 JS 에서 읽을 수 있다.
+   * 남의 요청을 훔쳐보는 것보다 훨씬 안정적이다 —— 실기기에서 캡처 방식은
+   * authCaptured=false 로 자주 실패했다.
+   */
+  function buildAuthHeader() {
+    var sapisid = readCookie('__Secure-3PAPISID') || readCookie('SAPISID');
+    if (!sapisid || !window.crypto || !window.crypto.subtle) {
+      return Promise.resolve('');
+    }
+
+    var timestamp = Math.floor(Date.now() / 1000);
+    var payload = timestamp + ' ' + sapisid + ' ' + window.location.origin;
+
+    return window.crypto.subtle
+      .digest('SHA-1', new TextEncoder().encode(payload))
+      .then(function (digest) { return 'SAPISIDHASH ' + timestamp + '_' + toHex(digest); })
+      .catch(function () { return ''; });
+  }
+
+  function ytcfgGet(key) {
+    try {
+      if (window.ytcfg && typeof window.ytcfg.get === 'function') { return window.ytcfg.get(key); }
+    } catch (e) {}
+    return undefined;
+  }
+
+  /** 요청 본문에 넣을 client context. ytcfg 가 1순위, 캡처본이 2순위. */
+  function innertubeContext() {
+    return ytcfgGet('INNERTUBE_CONTEXT') || (innertube && innertube.context) || null;
+  }
+
+  /**
+   * InnerTube 엔드포인트 직접 호출.
+   *
+   * 이것이 이 앱의 데이터 조달 경로 전부다. 화면을 이동시키지 않으므로
+   * 재생 중에 보관함을 열어도 음악이 끊기지 않는다.
+   */
+  function innertubeRequest(endpoint, payload) {
+    var context = innertubeContext();
+    if (!context) { return Promise.reject(new Error('no-context')); }
+
+    var origin = window.location.origin;
+
+    return buildAuthHeader()
+      .then(function (auth) {
+        var headers = {'Content-Type': 'application/json', 'X-Origin': origin};
+        if (auth) { headers.Authorization = auth; }
+
+        headers['X-Goog-AuthUser'] = String(ytcfgGet('SESSION_INDEX') || '0');
+        var visitorData = ytcfgGet('VISITOR_DATA');
+        if (visitorData) { headers['X-Goog-Visitor-Id'] = visitorData; }
+
+        var body = {context: context};
+        var keys = Object.keys(payload || {});
+        for (var i = 0; i < keys.length; i++) { body[keys[i]] = payload[keys[i]]; }
+
+        return nativeFetch.call(window, origin + '/youtubei/v1/' + endpoint + '?prettyPrint=false', {
+          method: 'POST',
+          credentials: 'include',
+          headers: headers,
+          body: JSON.stringify(body)
+        });
+      })
+      .then(function (response) {
+        if (!response.ok) { throw new Error('HTTP ' + response.status); }
+        return response.json();
+      });
+  }
 
   function headersToObject(source) {
     var out = {};
@@ -328,38 +424,160 @@ export class BridgeScriptlet implements IScriptlet {
     } catch (e) {}
   }
 
+  /** 보관함(내 재생목록) 조회. 화면 이동 없음. */
   function requestLibraryDirect() {
-    if (!innertube) { diag.directStatus = 'no-auth'; return false; }
-
-    var headers = {};
-    var keys = Object.keys(innertube.headers);
-    for (var i = 0; i < keys.length; i++) { headers[keys[i]] = innertube.headers[keys[i]]; }
-    headers['Content-Type'] = 'application/json';
-
     diag.directStatus = 'pending';
-    /* 분리된 fetch 참조는 일부 엔진에서 Illegal invocation 이 되므로 window 에 묶어 호출한다. */
-    nativeFetch.call(window, innertube.origin + '/youtubei/v1/browse?prettyPrint=false', {
-      method: 'POST',
-      credentials: 'include',
-      headers: headers,
-      body: JSON.stringify({context: innertube.context, browseId: 'FEmusic_liked_playlists'})
-    }).then(function (response) {
-      if (!response.ok) { throw new Error('HTTP ' + response.status); }
-      return response.json();
-    }).then(function (data) {
-      readLoggedOutFlag(data);
-      var ok = onLibraryData(data);
-      diag.directStatus = ok ? 'ok' : 'empty';
-      postDiag();
-    }).catch(function (error) {
-      diag.directStatus = 'fail:' + String(error && error.message ? error.message : error);
-      log('InnerTube 직접 호출 실패: ' + diag.directStatus);
-      postDiag();
-      /* 인증이 만료됐거나 거부당한 경우: 예전 방식(페이지 이동 후 도청)으로 되돌아간다. */
-      if (awaitingLibrary) { openLibraryByNavigation(); }
-    });
+    diag.authCaptured = true;
+
+    innertubeRequest('browse', {browseId: 'FEmusic_liked_playlists'})
+      .then(function (data) {
+        readLoggedOutFlag(data);
+        var ok = onLibraryData(data);
+        diag.directStatus = ok ? 'ok' : 'empty';
+        postDiag();
+      })
+      .catch(function (error) {
+        diag.directStatus = 'fail:' + String((error && error.message) || error);
+        log('보관함 직접 호출 실패: ' + diag.directStatus);
+        postDiag();
+        /*
+         * 최후 수단인 "페이지 이동 후 도청"은 재생을 끊는다.
+         * 그래서 아무것도 재생 중이 아닐 때만 시도한다.
+         */
+        var media = mediaEl();
+        if (awaitingLibrary && (!media || media.paused)) { openLibraryByNavigation(); }
+      });
 
     return true;
+  }
+
+  /* ================================================================== *
+   * 재생목록 상세 (곡 목록)
+   * ================================================================== */
+
+  function fixedColumnText(renderer, index) {
+    var column = renderer.fixedColumns && renderer.fixedColumns[index];
+    var inner = column && column.musicResponsiveListItemFixedColumnRenderer;
+    return inner ? runsToText(inner.text) : '';
+  }
+
+  function rendererToTrack(renderer) {
+    var videoId = (renderer.playlistItemData && renderer.playlistItemData.videoId) || '';
+    if (!videoId) { return null; }
+
+    var title = flexColumnText(renderer, 0);
+    if (!title) { return null; }
+
+    return {
+      videoId: videoId,
+      title: title,
+      /* 두 번째 열은 "아티스트 · 앨범 · 재생시간" 이 섞여 오기도 한다. 그대로 보여 준다. */
+      artist: flexColumnText(renderer, 1),
+      duration: fixedColumnText(renderer, 0),
+      thumbnailUrl: deepFindThumbnail(renderer.thumbnail, 0)
+    };
+  }
+
+  function collectTracks(root) {
+    var out = [];
+    var seen = {};
+
+    (function walk(node, depth) {
+      if (!node || typeof node !== 'object' || depth > 30) { return; }
+
+      if (Array.isArray(node)) {
+        for (var i = 0; i < node.length; i++) { walk(node[i], depth + 1); }
+        return;
+      }
+
+      var renderer = node.musicResponsiveListItemRenderer;
+      if (renderer) {
+        var track = rendererToTrack(renderer);
+        if (track && !seen[track.videoId]) {
+          seen[track.videoId] = true;
+          out.push(track);
+        }
+      }
+
+      var keys = Object.keys(node);
+      for (var k = 0; k < keys.length; k++) { walk(node[keys[k]], depth + 1); }
+    })(root, 0);
+
+    return out;
+  }
+
+  /** 재생목록 ID 앞에 VL 을 붙이면 그 목록의 상세를 조회하는 browseId 가 된다. */
+  function requestPlaylistTracks(playlistId) {
+    innertubeRequest('browse', {browseId: 'VL' + playlistId})
+      .then(function (data) {
+        post('PLAYLIST_TRACKS', {playlistId: playlistId, tracks: collectTracks(data), error: ''});
+      })
+      .catch(function (error) {
+        post('PLAYLIST_TRACKS', {
+          playlistId: playlistId,
+          tracks: [],
+          error: String((error && error.message) || error)
+        });
+      });
+  }
+
+  /* ================================================================== *
+   * 계정 이름
+   * ================================================================== */
+
+  var accountNameRequested = false;
+
+  function deepFindAccountName(node, depth) {
+    if (!node || typeof node !== 'object' || depth > 12) { return ''; }
+    if (node.accountName) {
+      var text = runsToText(node.accountName);
+      if (text) { return text; }
+    }
+    var keys = Object.keys(node);
+    for (var i = 0; i < keys.length; i++) {
+      var found = deepFindAccountName(node[keys[i]], depth + 1);
+      if (found) { return found; }
+    }
+    return '';
+  }
+
+  function deepFindAccountPhoto(node, depth) {
+    if (!node || typeof node !== 'object' || depth > 12) { return ''; }
+    if (node.accountPhoto) {
+      var url = deepFindThumbnail(node.accountPhoto, 0);
+      if (url) { return url; }
+    }
+    var keys = Object.keys(node);
+    for (var i = 0; i < keys.length; i++) {
+      var found = deepFindAccountPhoto(node[keys[i]], depth + 1);
+      if (found) { return found; }
+    }
+    return '';
+  }
+
+  /**
+   * 계정 표시 이름은 DOM 어디에도 안정적으로 노출되지 않는다.
+   * 계정 메뉴 엔드포인트가 유일하게 확실한 출처다. 사진도 같은 응답에 들어 있다.
+   */
+  function requestAccountName() {
+    if (accountNameRequested) { return; }
+    accountNameRequested = true;
+
+    innertubeRequest('account/account_menu', {})
+      .then(function (data) {
+        var name = deepFindAccountName(data, 0);
+        var photo = deepFindAccountPhoto(data, 0);
+        if (!name && !photo) { return; }
+
+        if (name) { cachedName = name; }
+        if (photo) { cachedAvatar = photo; }
+
+        lastProfileJson = '';   /* 새 값으로 즉시 다시 방송 */
+        emitProfile();
+      })
+      .catch(function () {
+        accountNameRequested = false;   /* 다음 기회에 재시도 */
+      });
   }
 
   /* 직접 호출이 불가능할 때의 폴백: 보관함 페이지로 이동해 응답/인라인 데이터를 읽는다. */
@@ -449,6 +667,8 @@ export class BridgeScriptlet implements IScriptlet {
     sessionLoggedIn = true;
     lastProfileJson = '';   /* 즉시 다시 방송되도록 */
     emitProfile();
+    /* 로그인이 확인된 다음에야 계정 이름을 물어볼 수 있다. */
+    requestAccountName();
   }
 
   function readLoggedOutFlag(data) {
@@ -622,34 +842,20 @@ export class BridgeScriptlet implements IScriptlet {
   var lastProfileJson = '';
   var cachedAvatar = '';
   var cachedName = '';
-  var avatarScanTick = 0;
 
-  function findAvatar() {
-    if (cachedAvatar) { return; }
-
-    var img = document.querySelector('ytmusic-settings-button img, #avatar-btn img, ytmusic-nav-bar img[alt]');
-
-    /* 문서 전체 img 스캔은 비싸다. 셀렉터가 실패한 경우에만 5초에 한 번 시도. */
-    if (!img && (avatarScanTick++ % 5) === 0) {
-      var all = document.querySelectorAll('img');
-      for (var i = 0; i < all.length; i++) {
-        var src = all[i].src || '';
-        if (src.indexOf('ggpht.com') !== -1 || src.indexOf('googleusercontent.com') !== -1) {
-          img = all[i];
-          break;
-        }
-      }
-    }
-    if (!img) { return; }
-
-    cachedAvatar = img.src || '';
-    cachedName = img.getAttribute('alt') || '';
-  }
-
+  /*
+   * 프로필은 DOM 에서 긁지 않는다.
+   *
+   * 예전에는 문서 전체의 <img> 를 훑어 아바타를 찾고 alt 속성을 이름으로 썼는데,
+   *   - 문서 전체 스캔이 비싸고,
+   *   - 레이아웃이 바뀌면 조용히 실패하며,
+   *   - alt 가 비어 있으면 진짜 이름을 빈 문자열로 덮어썼다.
+   * 이름과 사진 모두 account_menu 응답 한 번으로 정확하게 받는다(requestAccountName).
+   */
   function emitProfile() {
     if (!onYouTubeMusic()) { return; }
 
-    /* 네트워크 신호가 1순위. ytcfg / 아바타는 보조 신호일 뿐이다. */
+    /* 네트워크 신호가 1순위. ytcfg 는 보조 신호일 뿐이다. */
     var loggedIn = sessionLoggedIn;
     if (!loggedIn) {
       try {
@@ -657,13 +863,15 @@ export class BridgeScriptlet implements IScriptlet {
       } catch (e) {}
     }
 
-    findAvatar();
-    if (cachedAvatar) { loggedIn = true; }
-
+    /*
+     * 이름을 아직 못 받았으면 빈 문자열로 둔다.
+     * '내 계정' 같은 가짜 이름을 넣으면 화면이 그걸 진짜 이름처럼 보여 주게 된다.
+     * 무엇을 표시할지는 화면이 정한다.
+     */
     var profile = {
       isLoggedIn: loggedIn,
-      name: loggedIn ? (cachedName || '내 계정') : '',
-      avatarUrl: cachedAvatar
+      name: loggedIn ? cachedName : '',
+      avatarUrl: loggedIn ? cachedAvatar : ''
     };
 
     var json = JSON.stringify(profile);
@@ -995,27 +1203,56 @@ export class BridgeScriptlet implements IScriptlet {
       requestPlayback();
     },
 
+    /**
+     * 보관함 조회.
+     *
+     * 절대 화면을 이동시키지 않는다. 예전에는 보관함 페이지로 SPA 이동한 뒤
+     * 응답을 엿들었는데, 그러면 /watch 를 떠나면서 듣던 음악이 끊겼다.
+     * (탭만 눌러도 노래가 멈추던 원인)
+     */
     openLibrary: function () {
       awaitingLibrary = true;
 
       /* 캐시가 있으면 먼저 보여주고, 그 뒤에 갱신한다. */
       if (cachedLibrary) { post('LIBRARY', cachedLibrary); }
 
-      /* 1순위: 화면 이동 없이 InnerTube 직접 호출 (재생이 끊기지 않는다) */
-      if (requestLibraryDirect()) {
-        postDiag();
-        return;
-      }
+      requestLibraryDirect();
+      postDiag();
+    },
 
-      openLibraryByNavigation();
+    /** 재생목록 안의 곡 목록만 가져온다. 재생에는 손대지 않는다. */
+    openPlaylist: function (playlistId) {
+      requestPlaylistTracks(playlistId);
+    },
+
+    /** 재생목록 안의 특정 곡부터 재생한다. */
+    playTrack: function (videoId, playlistId) {
+      var path = '/watch?v=' + encodeURIComponent(videoId);
+      if (playlistId) { path += '&list=' + encodeURIComponent(playlistId); }
+      navigate(path);
+      requestPlayback();
+    },
+
+    /**
+     * 바깥(React Native)에서 주기적으로 찔러 주는 입구.
+     *
+     * 앱이 백그라운드로 가면 크로미움이 이 페이지의 setInterval 을 얼려 버려서
+     * 감시 틱이 멈춘다. 그러면 유튜브가 건 일시정지를 스스로 풀지 못한다.
+     * RN 의 타이머는 얼지 않으므로, 거기서 이 함수를 불러 재생을 이어 붙인다.
+     */
+    nudge: function () {
+      requestPlayback();
+      enforcePlayback();
+      if (window.__YTM_SKIP_AD__) { window.__YTM_SKIP_AD__(); }
+      emitTrack(true);
     },
 
     resync: function () {
       lastProfileJson = '';
-      cachedAvatar = '';
-      cachedName = '';
+      accountNameRequested = false;
       emitTrack(true);
       emitProfile();
+      if (sessionLoggedIn) { requestAccountName(); }
     }
   };
 

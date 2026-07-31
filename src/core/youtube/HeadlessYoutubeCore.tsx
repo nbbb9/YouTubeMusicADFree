@@ -14,7 +14,14 @@ import {
   YT_MUSIC_LIBRARY_URL,
   YT_MUSIC_ORIGIN,
 } from '@/config';
-import type {Diagnostics, Playlist, TrackState, UserProfile, YoutubeController} from '@/types';
+import type {
+  Diagnostics,
+  Playlist,
+  PlaylistTracksPayload,
+  TrackState,
+  UserProfile,
+  YoutubeController,
+} from '@/types';
 
 import {parseWebMessage} from './messageParser';
 import {ScriptletRegistry} from './scriptlets';
@@ -28,6 +35,7 @@ export interface HeadlessYoutubeCoreProps {
   onTrack(track: TrackState): void;
   onProfile(profile: UserProfile): void;
   onLibrary(playlists: Playlist[]): void;
+  onPlaylistTracks(payload: PlaylistTracksPayload): void;
   onAdBlocked(count: number): void;
   onDiagnostics(diagnostics: Diagnostics): void;
   /** 현재 로드된 주소가 바뀔 때마다 호출된다. 로그인 완료 판정에 쓴다. */
@@ -49,6 +57,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
       onTrack,
       onProfile,
       onLibrary,
+      onPlaylistTracks,
       onAdBlocked,
       onDiagnostics,
       onNavigate,
@@ -112,7 +121,10 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
         prev: () => call('prev'),
         seek: seconds => call('seek', seconds),
         playPlaylist: playlistId => call('playPlaylist', playlistId),
+        openPlaylist: playlistId => call('openPlaylist', playlistId),
+        playTrack: (videoId, playlistId) => call('playTrack', videoId, playlistId),
         resync: () => call('resync'),
+        nudge: () => call('nudge'),
         reload: () => webViewRef.current?.reload(),
         openLibrary: () =>
           navigate('window.__YTM.openLibrary();', YT_MUSIC_LIBRARY_URL),
@@ -152,6 +164,9 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
           case 'LIBRARY':
             onLibrary(message.payload);
             break;
+          case 'PLAYLIST_TRACKS':
+            onPlaylistTracks(message.payload);
+            break;
           case 'ADBLOCK':
             onAdBlocked(message.payload.blocked);
             break;
@@ -171,7 +186,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
             break;
         }
       },
-      [onTrack, onProfile, onLibrary, onAdBlocked, onDiagnostics, onReady],
+      [onTrack, onProfile, onLibrary, onPlaylistTracks, onAdBlocked, onDiagnostics, onReady],
     );
 
     /**

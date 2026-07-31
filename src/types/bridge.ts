@@ -1,4 +1,11 @@
-import type {Playlist, TrackState, UserProfile} from './models';
+import type {Playlist, PlaylistTrack, TrackState, UserProfile} from './models';
+
+/** 재생목록 상세 조회 결과. error 가 비어 있지 않으면 실패다. */
+export interface PlaylistTracksPayload {
+  playlistId: string;
+  tracks: PlaylistTrack[];
+  error: string;
+}
 
 /**
  * WebView(웹) -> 앱(네이티브) 단방향 메시지 계약.
@@ -11,6 +18,7 @@ export type WebToNativeMessage =
   | {type: 'TRACK'; payload: TrackState}
   | {type: 'PROFILE'; payload: UserProfile}
   | {type: 'LIBRARY'; payload: Playlist[]}
+  | {type: 'PLAYLIST_TRACKS'; payload: PlaylistTracksPayload}
   | {type: 'ADBLOCK'; payload: {blocked: number}}
   | {type: 'DIAG'; payload: Diagnostics}
   | {type: 'LOG'; payload: string};

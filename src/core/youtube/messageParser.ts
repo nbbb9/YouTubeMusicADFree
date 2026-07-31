@@ -1,4 +1,4 @@
-import type {Playlist, WebToNativeMessage} from '@/types';
+import type {Playlist, PlaylistTrack, WebToNativeMessage} from '@/types';
 import {asBoolean, asNumber, asString, isRecord} from '@/utils';
 
 /**
@@ -58,6 +58,18 @@ export function parseWebMessage(raw: string): WebToNativeMessage | null {
         ? {type: 'LIBRARY', payload: toPlaylists(payload)}
         : null;
 
+    case 'PLAYLIST_TRACKS':
+      return isRecord(payload)
+        ? {
+            type: 'PLAYLIST_TRACKS',
+            payload: {
+              playlistId: asString(payload.playlistId),
+              tracks: Array.isArray(payload.tracks) ? toTracks(payload.tracks) : [],
+              error: asString(payload.error),
+            },
+          }
+        : null;
+
     case 'ADBLOCK':
       return isRecord(payload)
         ? {type: 'ADBLOCK', payload: {blocked: asNumber(payload.blocked)}}
@@ -87,6 +99,24 @@ export function parseWebMessage(raw: string): WebToNativeMessage | null {
     default:
       return null;
   }
+}
+
+/** videoId 와 title 이 모두 있는 곡만 남긴다. */
+function toTracks(items: unknown[]): PlaylistTrack[] {
+  return items.filter(isRecord).reduce<PlaylistTrack[]>((acc, item) => {
+    const videoId = asString(item.videoId);
+    const title = asString(item.title);
+    if (videoId && title) {
+      acc.push({
+        videoId,
+        title,
+        artist: asString(item.artist),
+        duration: asString(item.duration),
+        thumbnailUrl: asString(item.thumbnailUrl),
+      });
+    }
+    return acc;
+  }, []);
 }
 
 /** id 와 title 이 모두 있는 항목만 남긴다. */

@@ -3,6 +3,8 @@ export {
   EMPTY_TRACK,
   HEADLESS_VIEWPORT,
   LIBRARY_TIMEOUT_MS,
+  PLAYBACK_NUDGE_MS,
+  SERVICE_STOP_DELAY_MS,
 } from './defaults';
 export {
   GOOGLE_SIGN_IN_URL,

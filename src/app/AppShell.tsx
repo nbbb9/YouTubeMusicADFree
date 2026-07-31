@@ -5,8 +5,9 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {HeadlessYoutubeCore, useYoutubeSession} from '@/core/youtube';
 import {SignInOverlay} from '@/features/auth/components/SignInOverlay';
 import {LibraryScreen} from '@/features/library/screens/LibraryScreen';
+import {PlaylistDetailScreen} from '@/features/library/screens/PlaylistDetailScreen';
 import {PlayerScreen} from '@/features/player/screens/PlayerScreen';
-import type {AppTab, Playlist} from '@/types';
+import type {AppTab, Playlist, PlaylistTrack} from '@/types';
 
 import {AppHeader} from './components/AppHeader';
 import {TabBar} from './components/TabBar';
@@ -19,29 +20,94 @@ const SIGN_IN_HEADER_HEIGHT = 56;
  *
  * 재생 엔진과의 대화는 전부 useYoutubeSession 안에 있고, 여기서는
  * "어떤 탭에 무엇을 그릴지"만 결정한다.
+ *
+ * 화면이 더 늘어나면 react-navigation 을 넣을 자리지만, 지금은 탭 두 개와
+ * 그 안의 상세 화면 하나뿐이라 지역 상태로 충분하다.
  */
 export const AppShell = () => {
   const insets = useSafeAreaInsets();
   const {state, actions, coreProps} = useYoutubeSession();
+
   const [tab, setTab] = useState<AppTab>('PLAYER');
+  /** 보관함 안에서 열어 본 재생목록. null 이면 목록 화면을 보여 준다. */
+  const [openedPlaylist, setOpenedPlaylist] = useState<Playlist | null>(null);
 
   const handleTabSelect = useCallback(
     (next: AppTab) => {
       setTab(next);
       if (next === 'LIBRARY') {
+        // 보관함으로 올 때는 항상 목록부터. 이전에 열어 둔 상세는 닫는다.
+        setOpenedPlaylist(null);
         actions.refreshLibrary();
       }
     },
     [actions],
   );
 
-  const handleSelectPlaylist = useCallback(
+  /** 행 본문 탭 — 곡 목록만 연다. 재생 중인 음악은 그대로 둔다. */
+  const handleOpenPlaylist = useCallback(
+    (playlist: Playlist) => {
+      setOpenedPlaylist(playlist);
+      actions.openPlaylist(playlist);
+    },
+    [actions],
+  );
+
+  /** 우측 재생 버튼 탭 — 첫 곡부터 재생하고 플레이어로 넘어간다. */
+  const handlePlayPlaylist = useCallback(
     (playlist: Playlist) => {
       actions.playPlaylist(playlist.id);
       setTab('PLAYER');
     },
     [actions],
   );
+
+  const handleSelectTrack = useCallback(
+    (track: PlaylistTrack) => {
+      if (!openedPlaylist) {
+        return;
+      }
+      actions.playTrack(track.videoId, openedPlaylist.id);
+      setTab('PLAYER');
+    },
+    [actions, openedPlaylist],
+  );
+
+  const handlePlayAll = useCallback(() => {
+    if (!openedPlaylist) {
+      return;
+    }
+    actions.playPlaylist(openedPlaylist.id);
+    setTab('PLAYER');
+  }, [actions, openedPlaylist]);
+
+  const renderLibraryTab = () => {
+    if (openedPlaylist) {
+      return (
+        <PlaylistDetailScreen
+          playlist={openedPlaylist}
+          data={state.playlistTracks}
+          isLoading={state.isPlaylistLoading}
+          currentVideoId={state.track.videoId}
+          onBack={() => setOpenedPlaylist(null)}
+          onPlayAll={handlePlayAll}
+          onSelectTrack={handleSelectTrack}
+        />
+      );
+    }
+
+    return (
+      <LibraryScreen
+        playlists={state.playlists}
+        isLoading={state.isLibraryLoading}
+        isLoggedIn={state.profile.isLoggedIn}
+        diagnostics={state.diagnostics}
+        onOpen={handleOpenPlaylist}
+        onPlay={handlePlayPlaylist}
+        onRefresh={actions.refreshLibrary}
+      />
+    );
+  };
 
   return (
     <View className="flex-1 bg-canvas" style={{paddingTop: insets.top}}>
@@ -59,14 +125,7 @@ export const AppShell = () => {
           onPrev={actions.prev}
         />
       ) : (
-        <LibraryScreen
-          playlists={state.playlists}
-          isLoading={state.isLibraryLoading}
-          isLoggedIn={state.profile.isLoggedIn}
-          diagnostics={state.diagnostics}
-          onSelect={handleSelectPlaylist}
-          onRefresh={actions.refreshLibrary}
-        />
+        renderLibraryTab()
       )}
 
       <TabBar current={tab} bottomInset={insets.bottom} onSelect={handleTabSelect} />

@@ -30,3 +30,18 @@ export interface Playlist {
   subtitle: string;
   thumbnailUrl: string;
 }
+
+/**
+ * 재생목록 안의 곡 한 건.
+ *
+ * TrackState 와 다르다. 이쪽은 "목록에 적혀 있는 정보"라 재생 상태가 없고,
+ * duration 도 초가 아니라 유튜브가 준 표시용 문자열("3:45")이다.
+ */
+export interface PlaylistTrack {
+  videoId: string;
+  title: string;
+  artist: string;
+  /** 표시용 문자열. 계산에 쓰지 말 것. */
+  duration: string;
+  thumbnailUrl: string;
+}

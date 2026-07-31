@@ -1,7 +1,7 @@
 import React from 'react';
 import {ActivityIndicator, Text, View} from 'react-native';
 
-import {colors} from '@/design';
+import {useTheme} from '@/design';
 
 interface LibraryEmptyStateProps {
   isLoading: boolean;
@@ -9,6 +9,8 @@ interface LibraryEmptyStateProps {
 }
 
 export const LibraryEmptyState = ({isLoading, isLoggedIn}: LibraryEmptyStateProps) => {
+  const {colors} = useTheme();
+
   if (isLoading) {
     return (
       <View className="items-center py-16">
