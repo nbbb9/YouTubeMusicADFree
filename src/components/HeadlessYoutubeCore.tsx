@@ -15,6 +15,7 @@ import {
 } from '../core/config/AppConfig';
 import {
   parseWebMessage,
+  type Diagnostics,
   type Playlist,
   type TrackState,
   type UserProfile,
@@ -45,6 +46,9 @@ interface HeadlessYoutubeCoreProps {
   onProfile(profile: UserProfile): void;
   onLibrary(playlists: Playlist[]): void;
   onAdBlocked(count: number): void;
+  onDiagnostics(diagnostics: Diagnostics): void;
+  /** 현재 로드된 주소가 바뀔 때마다 호출된다. 로그인 완료 판정에 쓴다. */
+  onNavigate(url: string): void;
   onReady(): void;
 }
 
@@ -55,12 +59,44 @@ interface HeadlessYoutubeCoreProps {
  * "로그인 후 2초 뒤 reload" 같은 타이밍 땜질도 애초에 생기지 않는다.
  */
 export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutubeCoreProps>(
-  ({visible, visibleTopInset = 0, onTrack, onProfile, onLibrary, onAdBlocked, onReady}, ref) => {
+  (
+    {
+      visible,
+      visibleTopInset = 0,
+      onTrack,
+      onProfile,
+      onLibrary,
+      onAdBlocked,
+      onDiagnostics,
+      onNavigate,
+      onReady,
+    },
+    ref,
+  ) => {
     const webViewRef = useRef<WebView>(null);
 
-    const source = useMemo(() => ({uri: YT_MUSIC_HOME}), []);
-    const userAgent = useMemo(() => new GoogleAuthUserAgentProvider().getDesktopUserAgent(), []);
+    /*
+     * 홈("/")이 아니라 보관함으로 바로 들어간다.
+     * 홈은 Premium 미가입 계정을 /musicpremium 랜딩으로 되돌려 보내는 반면,
+     * 보관함은 그대로 열린다. 어차피 앱이 첫 화면에서 필요로 하는 데이터이기도 하다.
+     */
+    const source = useMemo(() => ({uri: YT_MUSIC_ORIGIN + YT_MUSIC_LIBRARY_PATH}), []);
     const scriptlets = useMemo(() => new ScriptletRegistry(), []);
+    const userAgents = useMemo(() => new GoogleAuthUserAgentProvider(), []);
+
+    /*
+     * 로그인은 Android Chrome UA, 재생은 데스크톱 UA.
+     *
+     * 모바일 UA 로는 YouTube 가 비프리미엄 계정의 웹 재생을 1초 만에 정지시키고
+     * /musicpremium 으로 유도한다(실기기 로그로 확인). 데스크톱 웹은 비프리미엄도
+     * 광고와 함께 재생을 허용하므로, 재생은 반드시 데스크톱 UA 여야 한다.
+     *
+     * 반대로 로그인은 데스크톱 UA 로 하면 구글이 임베디드 WebView 로 탐지해 차단한다.
+     * 그래서 두 UA 를 상황에 따라 갈아 끼운다.
+     */
+    const userAgent = visible
+      ? userAgents.getSignInUserAgent()
+      : userAgents.getDesktopUserAgent();
 
     /** 웹뷰 안의 브릿지 API 를 호출한다. 브릿지가 아직 없으면 조용히 무시된다. */
     const call = useCallback((method: string, ...args: unknown[]) => {
@@ -97,7 +133,16 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
         reload: () => webViewRef.current?.reload(),
         openLibrary: () =>
           navigate('window.__YTM.openLibrary();', YT_MUSIC_ORIGIN + YT_MUSIC_LIBRARY_PATH),
-        goHome: () => navigate('window.__YTM.goHome();', YT_MUSIC_HOME),
+        /*
+         * SPA 라우팅이 아니라 항상 전체 로드다. 로그인 진입/이탈 시에만 호출되는데,
+         * 그 순간 User-Agent 가 바뀌므로 반드시 새 요청이 나가야 새 UA 가 적용된다.
+         * (이미 같은 주소에 있어도 location.href 재대입은 리로드를 일으킨다.)
+         */
+        goHome: () => {
+          webViewRef.current?.injectJavaScript(
+            `window.location.href=${JSON.stringify(YT_MUSIC_HOME)};true;`,
+          );
+        },
         openSignIn: () => {
           webViewRef.current?.injectJavaScript(
             `window.location.href=${JSON.stringify(GOOGLE_SIGN_IN_URL)};true;`,
@@ -127,6 +172,12 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
           case 'ADBLOCK':
             onAdBlocked(message.payload.blocked);
             break;
+          case 'DIAG':
+            onDiagnostics(message.payload);
+            if (__DEV__) {
+              console.log('[YTM] 진단', message.payload);
+            }
+            break;
           case 'READY':
             onReady();
             break;
@@ -137,14 +188,27 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
             break;
         }
       },
-      [onTrack, onProfile, onLibrary, onAdBlocked, onReady],
+      [onTrack, onProfile, onLibrary, onAdBlocked, onDiagnostics, onReady],
     );
 
     /**
-     * intent://, market:// 같은 스킴은 YouTube 앱으로 튕겨나가게 만든다. 전부 막는다.
+     * 이동을 허용할지 결정하는 유일한 관문.
+     *
+     *  1) intent://, market:// 같은 스킴은 YouTube 앱으로 튕겨나가게 만든다.
+     *  2) /musicpremium 업셀. Premium 미가입 계정은 보관함이 뜬 직후 여기로 밀려나고,
+     *     그 페이지엔 플레이어도 보관함도 없어서 앱이 마비된다. 아예 이동을 막아
+     *     지금 페이지에 머무르게 한다. (실기기 로그로 확인한 실제 동작)
      */
     const handleShouldStartLoad = useCallback((request: ShouldStartLoadRequest) => {
       const {url} = request;
+
+      if (url.includes('/musicpremium')) {
+        if (__DEV__) {
+          console.log('[YTM] 업셀 이동 차단:', url);
+        }
+        return false;
+      }
+
       return url.startsWith('https://') || url.startsWith('http://') || url === 'about:blank';
     }, []);
 
@@ -162,6 +226,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
           injectedJavaScript={scriptlets.getOnLoadSource()}
           injectedJavaScriptForMainFrameOnly
           onMessage={handleMessage}
+          onNavigationStateChange={({url}) => onNavigate(url)}
           onShouldStartLoadWithRequest={handleShouldStartLoad}
           allowsInlineMediaPlayback
           mediaPlaybackRequiresUserAction={false}

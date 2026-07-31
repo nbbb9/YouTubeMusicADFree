@@ -18,7 +18,12 @@ export {AdBlockScriptlet, BridgeScriptlet};
 export class ScriptletRegistry {
   private readonly scriptlets: readonly IScriptlet[];
 
-  constructor(scriptlets: readonly IScriptlet[] = [new AdBlockScriptlet(), new BridgeScriptlet()]) {
+  constructor(
+    scriptlets: readonly IScriptlet[] = [
+      new AdBlockScriptlet({pruneManifest: false}),
+      new BridgeScriptlet(),
+    ],
+  ) {
     this.scriptlets = scriptlets;
   }
 

@@ -16,8 +16,19 @@
 > 로그인 전용 WebView 를 따로 두지 않는 이유: 인스턴스가 하나면 쿠키 동기화 문제도,
 > "로그인 후 N초 뒤 reload" 같은 타이밍 땜질도 애초에 생기지 않는다.
 
-데스크톱 User-Agent 로 위장한다. 구글이 임베디드 WebView(UA 에 `wv` 포함) 로그인을
-`disallowed_useragent` 로 막고, 모바일 UA 면 YTM 이 앱 설치 유도 화면을 띄우기 때문이다.
+User-Agent 는 상황에 따라 두 가지를 쓴다.
+
+| 상황 | UA | 이유 |
+|---|---|---|
+| 재생 | 데스크톱 Chrome | YTM 데스크톱 레이아웃, 앱 설치 유도 화면 회피 |
+| 로그인 | **Android** Chrome | 구글의 임베디드 WebView 차단 우회 |
+
+로그인에 데스크톱 UA 를 쓰면 안 되는 이유: WebView 는 UA 문자열을 바꿔도 클라이언트 힌트로
+`Sec-CH-UA-Platform: "Android"` 를 계속 보낸다. "맥에서 온 요청인데 플랫폼은 안드로이드"라는
+모순이 생겨 오히려 위장이 들통나기 쉽다.
+
+> ⚠️ 구글은 2023-07-24 부터 임베디드 WebView 로그인을 차단한다(`disallowed_useragent`).
+> UA 위장은 성공 확률을 올릴 뿐 **보장이 아니다.** 자세한 내용과 대안은 아래 "알려진 한계" 참고.
 
 ### 2. 광고 차단 — Brave / uBlock Origin 방식 이식
 
@@ -55,7 +66,20 @@
 > ⚠️ 광고 차단은 상대가 계속 바뀌는 영역이다. YouTube 가 응답 구조를 바꾸면
 > `PRUNE_PATHS` 를 위 필터 목록의 최신 규칙에 맞춰 갱신해야 한다.
 
-### 3. 브릿지 — DOM 스크래핑 대신 InnerTube 도청
+### 3. /musicpremium 함정 — 절대 전체 로드로 탈출하지 말 것
+
+Premium 미가입 계정은 YouTube 가 **문서 요청을 무조건 `/musicpremium` 랜딩으로 되돌린다.**
+그 페이지에는 플레이어도 보관함도 없어서 앱 전체가 마비된다.
+
+여기서 `location.href` 로 다른 주소를 찍으면 서버가 또 업셀로 되돌리므로
+**1초마다 페이지가 재로드되는 무한 루프**에 빠진다(실기기에서 실제로 재현됨).
+
+탈출구는 하나뿐이다: **클라이언트 라우팅.** SPA 이동은 문서를 다시 받지 않으므로
+서버 리다이렉트를 타지 않는다. 그래서 로고 클릭 + `spaNavigate` 만 반복한다.
+
+같은 이유로 `navigate()` 에는 전체 로드 폴백을 두지 않는다.
+
+### 4. 브릿지 — DOM 스크래핑 대신 InnerTube 도청
 
 `src/core/webview/scriptlets/BridgeScriptlet.ts`
 
@@ -69,6 +93,16 @@
 | 곡 제목·아티스트·앨범아트 | `/youtubei/v1/player` 의 `videoDetails` |
 | 재생 상태·재생 위치 | `<video>` 엘리먼트 이벤트 |
 | 재생 제어 | `movie_player` 공식 API (`playVideo`/`nextVideo`/`seekTo` …) |
+| 로그인 여부 | `responseContext.mainAppWebResponseContext.loggedOut` + `Authorization` 헤더 |
+
+보관함은 한 발 더 나아가서, **화면 이동 없이 InnerTube 를 직접 호출한다.**
+YTM 자신이 보내는 요청에서 `Authorization: SAPISIDHASH` 헤더와 `context` 를 확보해 두었다가,
+필요할 때 `browseId: FEmusic_liked_playlists` 로 우리가 직접 POST 한다.
+SPA 라우터 구현에 의존하지 않고, 재생 중에도 끊기지 않는다.
+
+로그인 판정에 DOM(`ytmusic-settings-button img`)이나 `ytcfg` 를 쓰지 않는 이유:
+레이아웃과 렌더 타이밍에 따라 붙었다 안 붙었다 해서 "로그인했는데 로그인 필요"로 뜬다.
+위 두 신호는 레이아웃과 무관하다.
 
 상태는 **바뀔 때만** 보낸다. 1초 감시 틱은 값을 비교만 하고, 동일하면 메시지를 보내지 않는다.
 
@@ -106,6 +140,17 @@ npm test
 
 ## 알려진 한계
 
+- **구글 로그인 차단**: 가장 큰 위험 요소. 구글은 임베디드 WebView 로그인을 정책적으로
+  막는다(`disallowed_useragent`). 탐지 신호는 ① UA 의 `wv` 토큰 ② `X-Requested-With` 헤더
+  ③ User-Agent Client Hints 다. ①은 제거했고 ②는 WebView 111+ 가 기본적으로 보내지 않지만,
+  ③은 네이티브에서 제어할 수 없다.
+  - **Chrome Custom Tabs 로 로그인해 세션을 넘겨받는 방식은 불가능하다.** Custom Tabs 는
+    Chrome 의 쿠키 저장소를 쓰고, 앱 WebView 는 앱 전용 `CookieManager` 를 쓴다. 격리되어 있다.
+  - **OAuth 도 대체재가 아니다.** OAuth 는 액세스 토큰을 줄 뿐, YTM 을 로그인 상태로 띄우는 데
+    필요한 `SAPISID` / `__Secure-3PSID` 웹 세션 쿠키를 주지 않는다.
+  - 근본 대안은 아키텍처 교체다. Custom Tabs + OAuth 로 **YouTube Data API v3** 에서 재생목록을
+    받고, 재생은 비로그인 IFrame Player 로 하는 방식. 대신 YTM 전용 "좋아요 표시한 음악(LM)"
+    같은 항목은 포기해야 한다.
 - **백그라운드 재생**: `RNCWebView.onHostPause()` 가 비어 있어 앱을 내려도 오디오는
   계속 나온다. 다만 OS 가 프로세스를 회수하면 끊긴다. 확실히 하려면 Foreground Service
   가 필요하다(네이티브 모듈 작업).

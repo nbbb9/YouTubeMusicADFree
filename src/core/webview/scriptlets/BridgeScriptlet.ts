@@ -135,12 +135,26 @@ export class BridgeScriptlet implements IScriptlet {
   }
 
   /* 보관함 항목의 재생목록 ID 는 browseEndpoint.browseId 가 "VL" 로 시작한다. */
+  function deepFindVlBrowseId(node, depth) {
+    if (!node || typeof node !== 'object' || depth > 8) { return ''; }
+    if (typeof node.browseId === 'string' && node.browseId.indexOf('VL') === 0) {
+      return node.browseId.substring(2);
+    }
+    var keys = Object.keys(node);
+    for (var i = 0; i < keys.length; i++) {
+      var found = deepFindVlBrowseId(node[keys[i]], depth + 1);
+      if (found) { return found; }
+    }
+    return '';
+  }
+
   function extractPlaylistId(renderer) {
     var endpoint = renderer.navigationEndpoint && renderer.navigationEndpoint.browseEndpoint;
     if (endpoint && typeof endpoint.browseId === 'string' && endpoint.browseId.indexOf('VL') === 0) {
       return endpoint.browseId.substring(2);
     }
-    return deepFindPlaylistId(renderer.overlay, 0);
+    /* 리스트형 항목은 navigationEndpoint 가 flexColumn 안쪽에 있다. */
+    return deepFindVlBrowseId(renderer, 0) || deepFindPlaylistId(renderer.overlay, 0);
   }
 
   function flexColumnText(renderer, index) {
@@ -162,7 +176,8 @@ export class BridgeScriptlet implements IScriptlet {
       id: id,
       title: title,
       subtitle: subtitle,
-      thumbnailUrl: deepFindThumbnail(renderer.thumbnail, 0)
+      /* 실제 필드명은 thumbnailRenderer 다. thumbnail 만 보면 항상 빈 값이 나온다. */
+      thumbnailUrl: deepFindThumbnail(renderer.thumbnailRenderer || renderer.thumbnail, 0)
     };
   }
 
@@ -194,11 +209,30 @@ export class BridgeScriptlet implements IScriptlet {
     return out;
   }
 
-  var awaitingLibrary = false;
+  function isLibraryPath() { return window.location.pathname.indexOf('/library') === 0; }
+
+  /*
+   * 보관함 경로로 "전체 로드"되어 들어온 경우, 스크립트 상태는 초기화된 뒤라
+   * openLibrary() 가 호출된 적이 없다. 그래도 이 페이지 데이터는 받아야 하므로
+   * 경로만 보고 대기 상태로 시작한다.
+   */
+  var awaitingLibrary = isLibraryPath();
   var cachedLibrary = null;
+
+  /* 진단용 카운터 - 보관함이 비었을 때 원인을 앱에서 바로 볼 수 있게 한다. */
+  var diag = {
+    browseSeen: 0,
+    initialDataSeen: false,
+    lastFound: 0,
+    navFallback: false,
+    authCaptured: false,
+    directStatus: '',
+    premiumEscapes: 0
+  };
 
   function onLibraryData(root) {
     var playlists = collectPlaylists(root);
+    diag.lastFound = playlists.length;
     if (!playlists.length) { return false; }
     awaitingLibrary = false;
     cachedLibrary = playlists;
@@ -206,11 +240,154 @@ export class BridgeScriptlet implements IScriptlet {
     return true;
   }
 
-  function isLibraryPath() { return window.location.pathname.indexOf('/library') === 0; }
+  var lastDiagJson = '';
 
-  function scanInitialData() {
-    if (!isLibraryPath() || !window.ytInitialData) { return; }
-    try { onLibraryData(window.ytInitialData); } catch (e) {}
+  function postDiag() {
+    var snapshot = JSON.stringify(diag) + window.location.pathname + sessionLoggedIn;
+    if (snapshot === lastDiagJson) { return; }
+    lastDiagJson = snapshot;
+    post('DIAG', {
+      /* 호스트까지 찍는다. music.youtube.com 이 아니면 대부분의 로직이 꺼진다. */
+      path: window.location.host + window.location.pathname,
+      loggedIn: sessionLoggedIn,
+      browseSeen: diag.browseSeen,
+      initialDataSeen: diag.initialDataSeen,
+      lastFound: diag.lastFound,
+      navFallback: diag.navFallback,
+      authCaptured: diag.authCaptured,
+      directStatus: diag.directStatus,
+      premiumEscapes: diag.premiumEscapes
+    });
+  }
+
+  /* ================================================================== *
+   * InnerTube 직접 호출
+   *
+   * SPA 를 보관함 페이지로 "이동시킨 뒤 응답을 엿듣는" 방식은 유튜브 라우터의
+   * 내부 구현에 의존해서 깨지기 쉽다. 대신 YTM 자신이 보내는 요청에서
+   * 인증 헤더(Authorization: SAPISIDHASH)와 context 를 한 번 확보해 두고,
+   * 필요할 때 우리가 직접 browse 를 호출한다.
+   *
+   * 화면 이동이 전혀 없으므로 재생 중에도 안전하고, 레이아웃과도 무관하다.
+   * ================================================================== */
+
+  var innertube = null;   /* { origin, headers, context } */
+
+  function headersToObject(source) {
+    var out = {};
+    if (!source) { return out; }
+    try {
+      if (typeof source.forEach === 'function' && typeof source.get === 'function') {
+        source.forEach(function (value, key) { out[key] = value; });
+        return out;
+      }
+      var keys = Object.keys(source);
+      for (var i = 0; i < keys.length; i++) { out[keys[i]] = source[keys[i]]; }
+    } catch (e) {}
+    return out;
+  }
+
+  function captureInnertube(url, init, body) {
+    if (!body) { return; }
+    try {
+      var parsed = JSON.parse(body);
+      if (!parsed || !parsed.context) { return; }
+
+      var headers = headersToObject(init && init.headers);
+      var hasAuth = false;
+      var keys = Object.keys(headers);
+      for (var i = 0; i < keys.length; i++) {
+        if (keys[i].toLowerCase() === 'authorization') { hasAuth = true; break; }
+      }
+
+      /*
+       * Authorization(SAPISIDHASH) 가 붙은 요청이 가장 좋지만, 클라이언트에 따라
+       * 쿠키만으로 인증되는 경우도 있다. 그래서 인증 헤더가 없어도 일단 확보해 두고,
+       * 나중에 인증된 요청이 보이면 그걸로 덮어쓴다.
+       *
+       * SAPISIDHASH 는 타임스탬프를 포함해 오래되면 거부당하므로,
+       * 한 번만 잡아 두지 않고 요청이 보일 때마다 최신값으로 갱신한다.
+       */
+      if (!hasAuth && innertube && innertube.hasAuth) { return; }
+
+      var isFirst = !innertube;
+      innertube = {
+        origin: url.split('/youtubei/v1/')[0],
+        headers: headers,
+        context: parsed.context,
+        hasAuth: hasAuth
+      };
+      diag.authCaptured = true;
+
+      if (isFirst) {
+        log('InnerTube 인증 확보');
+        /* 앱이 이미 보관함을 기다리고 있었다면 이 순간 바로 가져온다. */
+        if (awaitingLibrary) { requestLibraryDirect(); }
+        postDiag();
+      }
+    } catch (e) {}
+  }
+
+  function requestLibraryDirect() {
+    if (!innertube) { diag.directStatus = 'no-auth'; return false; }
+
+    var headers = {};
+    var keys = Object.keys(innertube.headers);
+    for (var i = 0; i < keys.length; i++) { headers[keys[i]] = innertube.headers[keys[i]]; }
+    headers['Content-Type'] = 'application/json';
+
+    diag.directStatus = 'pending';
+    /* 분리된 fetch 참조는 일부 엔진에서 Illegal invocation 이 되므로 window 에 묶어 호출한다. */
+    nativeFetch.call(window, innertube.origin + '/youtubei/v1/browse?prettyPrint=false', {
+      method: 'POST',
+      credentials: 'include',
+      headers: headers,
+      body: JSON.stringify({context: innertube.context, browseId: 'FEmusic_liked_playlists'})
+    }).then(function (response) {
+      if (!response.ok) { throw new Error('HTTP ' + response.status); }
+      return response.json();
+    }).then(function (data) {
+      readLoggedOutFlag(data);
+      var ok = onLibraryData(data);
+      diag.directStatus = ok ? 'ok' : 'empty';
+      postDiag();
+    }).catch(function (error) {
+      diag.directStatus = 'fail:' + String(error && error.message ? error.message : error);
+      log('InnerTube 직접 호출 실패: ' + diag.directStatus);
+      postDiag();
+      /* 인증이 만료됐거나 거부당한 경우: 예전 방식(페이지 이동 후 도청)으로 되돌아간다. */
+      if (awaitingLibrary) { openLibraryByNavigation(); }
+    });
+
+    return true;
+  }
+
+  /* 직접 호출이 불가능할 때의 폴백: 보관함 페이지로 이동해 응답/인라인 데이터를 읽는다. */
+  function openLibraryByNavigation() {
+    if (isLibraryPath()) {
+      scanInitialData(6);
+      window.setTimeout(function () { scanRenderedLibrary(); postDiag(); }, 1500);
+      return;
+    }
+    navigate('/library/playlists');
+    window.setTimeout(function () { scanRenderedLibrary(); postDiag(); }, 4000);
+  }
+
+  /* ytInitialData 는 body 의 인라인 스크립트가 늦게 채우기도 한다. 잠깐 재시도. */
+  function scanInitialData(retriesLeft) {
+    if (!isLibraryPath()) { return; }
+    if (!window.ytInitialData) {
+      if (retriesLeft > 0) {
+        window.setTimeout(function () { scanInitialData(retriesLeft - 1); }, 500);
+      }
+      return;
+    }
+    diag.initialDataSeen = true;
+    try {
+      if (!onLibraryData(window.ytInitialData) && retriesLeft > 0) {
+        window.setTimeout(function () { scanInitialData(retriesLeft - 1); }, 500);
+      }
+    } catch (e) {}
   }
 
   /* InnerTube 가 끝내 안 잡히는 경우를 위한 DOM 폴백(가상화 때문에 일부만 잡힐 수 있음) */
@@ -257,8 +434,46 @@ export class BridgeScriptlet implements IScriptlet {
   function isPlayerRequest(url) { return url.indexOf('/youtubei/v1/player') !== -1; }
   function isBrowseRequest(url) { return url.indexOf('/youtubei/v1/browse') !== -1; }
 
+  /*
+   * 로그인 판정은 DOM 이나 ytcfg 에 기대면 안 된다.
+   * 모바일/데스크톱 레이아웃마다 셀렉터가 다르고 렌더 타이밍도 제각각이라
+   * "로그인했는데 로그인 필요라고 뜨는" 상황이 생긴다.
+   *
+   * 대신 InnerTube 응답에 항상 들어 있는 responseContext.mainAppWebResponseContext.loggedOut
+   * 과, 로그인 상태에서만 붙는 Authorization(SAPISIDHASH) 헤더를 본다. 둘 다 레이아웃과 무관하다.
+   */
+  var sessionLoggedIn = false;
+
+  function markLoggedIn() {
+    if (sessionLoggedIn) { return; }
+    sessionLoggedIn = true;
+    lastProfileJson = '';   /* 즉시 다시 방송되도록 */
+    emitProfile();
+  }
+
+  function readLoggedOutFlag(data) {
+    var context = data && data.responseContext && data.responseContext.mainAppWebResponseContext;
+    if (!context || typeof context.loggedOut !== 'boolean') { return; }
+    if (context.loggedOut === false) { markLoggedIn(); }
+  }
+
+  function hasAuthHeader(init) {
+    if (!init || !init.headers) { return false; }
+    var headers = init.headers;
+    try {
+      if (typeof headers.get === 'function') { return !!headers.get('Authorization'); }
+      var keys = Object.keys(headers);
+      for (var i = 0; i < keys.length; i++) {
+        if (keys[i].toLowerCase() === 'authorization' && headers[keys[i]]) { return true; }
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function inspectResponse(url, data, isLibraryBrowse) {
     if (!data) { return; }
+    readLoggedOutFlag(data);
+    if (isBrowseRequest(url)) { diag.browseSeen++; }
     if (isPlayerRequest(url)) {
       rememberPlayerResponse(data);
       emitTrack(true);
@@ -278,12 +493,32 @@ export class BridgeScriptlet implements IScriptlet {
     window.fetch = function (input, init) {
       var url = '';
       var body = '';
+      /* fetch(Request) 형태로도 호출된다. 그때는 헤더/본문이 input 에 들어 있다. */
+      var source = init;
       try {
         url = typeof input === 'string' ? input : ((input && input.url) || '');
-        if (init && typeof init.body === 'string') { body = init.body; }
+        if (init && typeof init.body === 'string') {
+          body = init.body;
+        } else if (input && typeof input !== 'string' && input.headers) {
+          source = input;
+        }
       } catch (e) {}
 
       var promise = nativeFetch.apply(this, arguments);
+
+      if (url.indexOf('/youtubei/v1/') !== -1) {
+        if (hasAuthHeader(source)) { markLoggedIn(); }
+        if (body) {
+          captureInnertube(url, source, body);
+        } else if (source && source !== init && typeof source.clone === 'function') {
+          /* Request 본문은 비동기로만 읽을 수 있다. */
+          try {
+            source.clone().text().then(function (text) {
+              captureInnertube(url, source, text);
+            }, function () {});
+          } catch (e) {}
+        }
+      }
 
       if (url && (isPlayerRequest(url) || isBrowseRequest(url))) {
         var isLibraryBrowse = body.indexOf('FEmusic_liked_playlists') !== -1;
@@ -361,12 +596,22 @@ export class BridgeScriptlet implements IScriptlet {
     };
   }
 
+  var lastLoggedTrack = '';
+
   function emitTrack(force) {
     if (!onYouTubeMusic()) { return; }
     var track = buildTrack();
     var json = JSON.stringify(track);
     if (!force && json === lastTrackJson) { return; }
     lastTrackJson = json;
+
+    /* 곡이나 재생/정지 상태가 바뀔 때만 한 줄 남긴다(위치 변화로는 남기지 않는다). */
+    var signature = track.videoId + '|' + track.isPlaying;
+    if (signature !== lastLoggedTrack) {
+      lastLoggedTrack = signature;
+      log((track.isPlaying ? '재생중 ' : '정지 ') + track.title);
+    }
+
     post('TRACK', track);
   }
 
@@ -403,10 +648,14 @@ export class BridgeScriptlet implements IScriptlet {
 
   function emitProfile() {
     if (!onYouTubeMusic()) { return; }
-    var loggedIn = false;
-    try {
-      loggedIn = !!(window.ytcfg && typeof window.ytcfg.get === 'function' && window.ytcfg.get('LOGGED_IN'));
-    } catch (e) {}
+
+    /* 네트워크 신호가 1순위. ytcfg / 아바타는 보조 신호일 뿐이다. */
+    var loggedIn = sessionLoggedIn;
+    if (!loggedIn) {
+      try {
+        loggedIn = !!(window.ytcfg && typeof window.ytcfg.get === 'function' && window.ytcfg.get('LOGGED_IN'));
+      } catch (e) {}
+    }
 
     findAvatar();
     if (cachedAvatar) { loggedIn = true; }
@@ -497,7 +746,15 @@ export class BridgeScriptlet implements IScriptlet {
       link.className = 'yt-simple-endpoint';
       link.href = path;
       link.style.display = 'none';
-      (document.body || document.documentElement).appendChild(link);
+
+      /*
+       * 반드시 ytmusic-app "안"에 넣어야 한다. 유튜브의 라우터는 앱 루트 엘리먼트에
+       * 위임 리스너를 걸어 두는데, body 직속으로 붙이면 클릭 이벤트가 앱 루트를
+       * 통과하지 않아 라우터가 반응하지 않는다.
+       */
+      var host = document.querySelector('ytmusic-app') || document.body || document.documentElement;
+      host.appendChild(link);
+
       link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
       window.setTimeout(function () {
         if (link.parentNode) { link.parentNode.removeChild(link); }
@@ -508,19 +765,31 @@ export class BridgeScriptlet implements IScriptlet {
     }
   }
 
+  /*
+   * 전체 로드(location.href) 폴백은 일부러 두지 않는다.
+   * Premium 미가입 계정은 문서 요청이 /musicpremium 으로 되돌려지기 때문에,
+   * 폴백이 오히려 앱을 업셀 페이지에 가둬 버린다. 대신 SPA 이동을 여러 번 시도한다.
+   */
   function navigate(path) {
     var before = window.location.pathname + window.location.search;
     if (before === path) { return; }
 
-    spaNavigate(path);
+    var attempts = 0;
 
-    /* SPA 라우터가 반응하지 않으면 통째로 로드한다. 쿠키는 유지되므로 안전하다. */
-    window.setTimeout(function () {
-      if (window.location.pathname + window.location.search === before) {
-        log('SPA 라우팅 실패 -> 전체 로드: ' + path);
-        window.location.href = path;
+    (function attempt() {
+      if (window.location.pathname + window.location.search !== before) { return; }
+
+      if (attempts >= 4) {
+        diag.navFallback = true;
+        log('SPA 라우팅 실패: ' + path);
+        postDiag();
+        return;
       }
-    }, 2000);
+
+      attempts++;
+      spaNavigate(path);
+      window.setTimeout(attempt, 800);
+    })();
   }
 
   /* ================================================================== *
@@ -550,7 +819,19 @@ export class BridgeScriptlet implements IScriptlet {
   var boundMedia = null;
   var MEDIA_EVENTS = ['play', 'pause', 'ended', 'loadedmetadata', 'durationchange', 'seeked'];
 
-  function onMediaEvent() { emitTrack(true); }
+  function onMediaEvent(event) {
+    /* 재생이 왜 끊겼는지 추적할 수 있도록 정지 순간의 상태를 남긴다. */
+    if (event && event.type === 'pause' && boundMedia) {
+      var player = moviePlayer();
+      log(
+        '일시정지 t=' + Math.floor(boundMedia.currentTime || 0) +
+        '/' + Math.floor(boundMedia.duration || 0) +
+        ' ended=' + boundMedia.ended +
+        ' cls=' + ((player && player.className) ? String(player.className).substring(0, 60) : '-')
+      );
+    }
+    emitTrack(true);
+  }
 
   function bindMedia() {
     var media = mediaEl();
@@ -571,19 +852,92 @@ export class BridgeScriptlet implements IScriptlet {
     emitTrack(true);
   }
 
+  /* ================================================================== *
+   * Premium 업셀 페이지 탈출
+   *
+   * YTM 은 종종 /musicpremium 랜딩 페이지로 리다이렉트시킨다. 이 페이지에는
+   * 플레이어도 없고 보관함도 없어서, 여기 갇히면 앱 전체가 아무것도 못 한다.
+   * ================================================================== */
+
+  var premiumEscapes = 0;
+
+  function onPremiumUpsell() {
+    return window.location.pathname.indexOf('musicpremium') !== -1;
+  }
+
+  /*
+   * YTM 은 두 가지 방법으로 업셀을 들이민다.
+   *   1) 문서 이동  -> 네이티브의 onShouldStartLoadWithRequest 가 막는다.
+   *   2) SPA 라우팅 -> history.pushState/replaceState. 여기서 막는다.
+   *
+   * 2번을 막지 않으면 재생 중에도 /musicpremium 으로 밀려나면서 플레이어가 사라진다.
+   */
+  (function blockUpsellRouting() {
+    try {
+      if (!window.history) { return; }
+      ['pushState', 'replaceState'].forEach(function (name) {
+        var original = window.history[name];
+        if (typeof original !== 'function') { return; }
+        window.history[name] = function (state, title, url) {
+          if (typeof url === 'string' && url.indexOf('musicpremium') !== -1) {
+            log('업셀 SPA 라우팅 차단: ' + url);
+            return;
+          }
+          return original.apply(this, arguments);
+        };
+      });
+    } catch (e) {}
+  })();
+
+  /*
+   * 그래도 업셀 화면에 남아 있다면(위 두 방어를 우회한 경우) 홈으로 되돌린다.
+   * 단 아주 보수적으로: 연속 3틱 이상 갇혀 있고, 재생 중이 아닐 때만.
+   * 성급하게 움직이면 방금 시작한 재생 페이지를 스스로 떠나 버린다.
+   */
+  function escapePremiumUpsell() {
+    if (!onPremiumUpsell()) { premiumEscapes = 0; return false; }
+
+    premiumEscapes++;
+    diag.premiumEscapes = premiumEscapes;
+
+    if (premiumEscapes < 3 || !onYouTubeMusic()) { return true; }
+
+    var media = mediaEl();
+    if (media && !media.paused) { return true; }
+
+    var logo = document.querySelector(
+      'ytmusic-nav-bar a[href="/"], a.ytmusic-logo, ytmusic-logo a, a[title*="YouTube Music"]'
+    );
+    if (logo) { try { logo.click(); } catch (e) {} }
+    return true;
+  }
+
+  /* XHR 이 한 번도 안 나가는 페이지도 있으므로 인라인 데이터에서도 로그인 신호를 본다. */
+  function checkInlineLoginSignals() {
+    if (sessionLoggedIn || !onYouTubeMusic()) { return; }
+    try {
+      if (window.ytInitialData) { readLoggedOutFlag(window.ytInitialData); }
+    } catch (e) {}
+  }
+
   window.setInterval(function () {
     try {
+      checkInlineLoginSignals();
+      postDiag();
+      /* 업셀 페이지에 갇혀 있으면 탈출이 최우선. 나머지 작업은 의미가 없다. */
+      if (escapePremiumUpsell()) { return; }
       bindMedia();
       if (window.__YTM_SKIP_AD__) { window.__YTM_SKIP_AD__(); }
       enforcePlayback();
       emitTrack(false);
       emitProfile();
+      postDiag();
     } catch (e) {}
   }, TICK_MS);
 
   window.addEventListener('yt-navigate-finish', function () {
     window.setTimeout(function () {
-      scanInitialData();
+      scanInitialData(4);
       scanRenderedLibrary();
       emitTrack(true);
     }, 800);
@@ -615,19 +969,17 @@ export class BridgeScriptlet implements IScriptlet {
     openLibrary: function () {
       awaitingLibrary = true;
 
-      /* 이미 보관함에 있으면 SPA 가 다시 요청하지 않는다. 마지막 결과를 즉시 돌려준다. */
-      if (isLibraryPath()) {
-        if (cachedLibrary) { post('LIBRARY', cachedLibrary); }
-        scanInitialData();
-        window.setTimeout(scanRenderedLibrary, 1500);
+      /* 캐시가 있으면 먼저 보여주고, 그 뒤에 갱신한다. */
+      if (cachedLibrary) { post('LIBRARY', cachedLibrary); }
+
+      /* 1순위: 화면 이동 없이 InnerTube 직접 호출 (재생이 끊기지 않는다) */
+      if (requestLibraryDirect()) {
+        postDiag();
         return;
       }
 
-      navigate('/library/playlists');
-      window.setTimeout(scanRenderedLibrary, 4000);
+      openLibraryByNavigation();
     },
-
-    goHome: function () { navigate('/'); },
 
     resync: function () {
       lastProfileJson = '';
@@ -639,9 +991,9 @@ export class BridgeScriptlet implements IScriptlet {
   };
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', scanInitialData);
+    document.addEventListener('DOMContentLoaded', function () { scanInitialData(8); });
   } else {
-    scanInitialData();
+    scanInitialData(8);
   }
 
   post('READY', null);

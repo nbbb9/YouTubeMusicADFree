@@ -7,10 +7,12 @@ import {SafeAreaProvider, useSafeAreaInsets} from 'react-native-safe-area-contex
 import {HeadlessYoutubeCore, type YoutubeController} from './src/components/HeadlessYoutubeCore';
 import {
   EMPTY_TRACK,
+  type Diagnostics,
   type Playlist,
   type TrackState,
   type UserProfile,
 } from './src/core/bridge/BridgeTypes';
+import {YT_MUSIC_ORIGIN} from './src/core/config/AppConfig';
 import {LibraryScreen} from './src/screens/LibraryScreen';
 import {PlayerScreen} from './src/screens/PlayerScreen';
 
@@ -19,7 +21,7 @@ type Tab = 'PLAYER' | 'LIBRARY';
 const NO_PROFILE: UserProfile = {isLoggedIn: false, name: '', avatarUrl: ''};
 
 /** 보관함 로딩 스피너가 영원히 도는 것을 막는다. */
-const LIBRARY_TIMEOUT_MS = 15000;
+const LIBRARY_TIMEOUT_MS = 10000;
 
 const MainContent = () => {
   const insets = useSafeAreaInsets();
@@ -27,6 +29,7 @@ const MainContent = () => {
   const libraryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 웹뷰 콜백은 렌더 사이클 밖에서 오므로 최신 값을 ref 로 따로 들고 있는다. */
   const signInVisibleRef = useRef(false);
+  const lastUrlRef = useRef('');
 
   const [tab, setTab] = useState<Tab>('PLAYER');
   const [track, setTrack] = useState<TrackState>(EMPTY_TRACK);
@@ -35,6 +38,7 @@ const MainContent = () => {
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [signInVisible, setSignInVisible] = useState(false);
   const [adsBlocked, setAdsBlocked] = useState(0);
+  const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
 
   useEffect(
     () => () => {
@@ -70,16 +74,34 @@ const MainContent = () => {
 
   const handleProfile = useCallback((next: UserProfile) => {
     setProfile(next);
-    // 로그인이 끝나면 오버레이를 닫고 YTM 으로 되돌린다.
+    // 로그인이 끝나면 오버레이를 닫는다. 실제 이동은 아래 effect 가 맡는다.
     if (signInVisibleRef.current && next.isLoggedIn) {
       signInVisibleRef.current = false;
       setSignInVisible(false);
-      controllerRef.current?.goHome();
     }
   }, []);
 
   const handleReady = useCallback(() => {
     controllerRef.current?.resync();
+  }, []);
+
+  /*
+   * 구글 로그인 플로우가 끝나면 continue 파라미터를 따라 YTM 으로 되돌아온다.
+   * 그 시점이 오버레이를 닫아야 할 순간이다. 로그인 성공 여부와 무관하게
+   * "구글 도메인을 벗어났다"는 사실만으로 판단하므로 놓칠 일이 없다.
+   */
+  const handleNavigate = useCallback((url: string) => {
+    lastUrlRef.current = url;
+
+    /*
+     * /musicpremium 업셀에 갇혔을 때 여기서 다시 이동시키면 안 된다.
+     * 서버는 전체 로드를 무조건 업셀로 되돌리므로 즉시 무한 리로드가 된다.
+     * 탈출은 웹뷰 안에서 클라이언트 라우팅으로만 가능하다(BridgeScriptlet 참고).
+     */
+    if (signInVisibleRef.current && url.startsWith(YT_MUSIC_ORIGIN)) {
+      signInVisibleRef.current = false;
+      setSignInVisible(false);
+    }
   }, []);
 
   const handleSelectPlaylist = useCallback((playlist: Playlist) => {
@@ -100,14 +122,37 @@ const MainContent = () => {
   const openSignIn = useCallback(() => {
     signInVisibleRef.current = true;
     setSignInVisible(true);
-    controllerRef.current?.openSignIn();
   }, []);
 
   const closeSignIn = useCallback(() => {
     signInVisibleRef.current = false;
     setSignInVisible(false);
-    controllerRef.current?.goHome();
   }, []);
+
+  /*
+   * 페이지 이동은 반드시 렌더가 커밋된 "다음"에 해야 한다.
+   * 로그인 여부에 따라 WebView 의 User-Agent 가 달라지는데, prop 이 적용되기 전에
+   * 이동해 버리면 이전 UA 로 요청이 나가 구글에 차단당한다.
+   */
+  const didMount = useRef(false);
+  useEffect(() => {
+    if (!didMount.current) {
+      didMount.current = true;
+      return;
+    }
+    if (signInVisible) {
+      controllerRef.current?.openSignIn();
+      return;
+    }
+    /*
+     * 로그인이 정상적으로 끝났다면 구글의 continue 리다이렉트가 이미 YTM 으로
+     * 데려다 놓은 상태다. 여기서 또 이동시키면 마지막 Set-Cookie 가 오기 전에
+     * 페이지를 갈아엎어 세션이 날아갈 수 있다. 아직 구글에 남아 있을 때만 되돌린다.
+     */
+    if (!lastUrlRef.current.startsWith(YT_MUSIC_ORIGIN)) {
+      controllerRef.current?.goHome();
+    }
+  }, [signInVisible]);
 
   return (
     <View className="flex-1 bg-zinc-950" style={{paddingTop: insets.top}}>
@@ -150,6 +195,7 @@ const MainContent = () => {
           playlists={playlists}
           isLoading={libraryLoading}
           isLoggedIn={profile.isLoggedIn}
+          diagnostics={diagnostics}
           onSelect={handleSelectPlaylist}
           onRefresh={requestLibrary}
         />
@@ -183,6 +229,8 @@ const MainContent = () => {
         onProfile={handleProfile}
         onLibrary={handleLibrary}
         onAdBlocked={setAdsBlocked}
+        onDiagnostics={setDiagnostics}
+        onNavigate={handleNavigate}
         onReady={handleReady}
       />
 

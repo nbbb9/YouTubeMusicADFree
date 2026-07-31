@@ -69,6 +69,8 @@ const messagesOfType = (posted: Array<{type: string; payload: any}>, type: strin
 describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
   const media = {duration: 30, currentTime: 0, paused: false};
   const player = {classList: {contains: (name: string) => name === 'ad-showing'}};
+  /** 광고 UI 가 DOM 에 실제로 있는지 (클래스만 남은 상황과 구분하기 위함) */
+  let adUiPresent = true;
 
   const boot = () => {
     const context = createSandbox({
@@ -77,7 +79,15 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
         documentElement: {appendChild: () => {}},
         head: null,
         getElementById: (id: string) => (id === '__ytm_adblock_css__' ? null : player),
-        querySelector: (selector: string) => (selector.includes('skip') ? null : media),
+        querySelector: (selector: string) => {
+          if (selector.startsWith('.ytp-ad-skip-button')) {
+            return adUiPresent ? null : null; // 스킵 버튼은 없는 상황을 가정
+          }
+          if (selector.startsWith('.ytp-ad-player-overlay')) {
+            return adUiPresent ? {} : null; // 실제 광고 UI 존재 여부
+          }
+          return media;
+        },
         createElement: () => ({}),
         addEventListener: () => {},
       },
@@ -150,6 +160,7 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
   });
 
   it('가지치기가 새더라도 재생 중인 광고는 끝으로 밀어 건너뛴다', () => {
+    adUiPresent = true;
     const {sandbox, posted} = boot();
     media.currentTime = 0;
 
@@ -157,6 +168,19 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
 
     expect(media.currentTime).toBe(30);
     expect(messagesOfType(posted, 'ADBLOCK').length).toBeGreaterThan(0);
+  });
+
+  // ad-showing 클래스는 광고가 끝난 뒤에도 남아 있곤 한다.
+  // 그것만 보고 스킵하면 멀쩡한 곡을 끝으로 밀어버린다(실기기에서 의심된 증상).
+  it('광고 UI 없이 클래스만 남았으면 곡을 건드리지 않는다', () => {
+    adUiPresent = false;
+    const {sandbox} = boot();
+    media.currentTime = 3;
+
+    sandbox.window.__YTM_SKIP_AD__();
+
+    expect(media.currentTime).toBe(3);
+    adUiPresent = true;
   });
 
   it('document.hidden 을 고정해 백그라운드에서도 재생이 멈추지 않게 한다', () => {
@@ -168,7 +192,8 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
 
 // ────────────────────────────────────────────────────────────────
 describe('BridgeScriptlet', () => {
-  const boot = (pathname = '/library/playlists') => {
+  const boot = (pathname = '/library/playlists', initialData?: unknown) => {
+    const pushedUrls: string[] = [];
     const context = createSandbox({
       document: {
         readyState: 'complete',
@@ -186,24 +211,41 @@ describe('BridgeScriptlet', () => {
         search: '',
         href: `https://music.youtube.com${pathname}`,
       },
+      history: {
+        pushState: (_state: unknown, _title: string, url: string) => pushedUrls.push(url),
+        replaceState: () => {},
+      },
     });
 
     let responseBody: any = null;
-    context.sandbox.fetch = () =>
-      Promise.resolve({
+    const requests: Array<{url: string; init: any}> = [];
+    context.sandbox.fetch = (url: string, init: any) => {
+      requests.push({url, init});
+      return Promise.resolve({
+        ok: true,
+        status: 200,
         clone: () => ({json: () => Promise.resolve(JSON.parse(JSON.stringify(responseBody)))}),
         json: () => Promise.resolve(responseBody),
       });
+    };
+
+    if (initialData !== undefined) {
+      context.sandbox.ytInitialData = initialData;
+    }
 
     vm.runInContext(new BridgeScriptlet().getSource(), context.sandbox);
 
-    const respondWith = async (url: string, body: any, requestBody?: string) => {
+    const respondWith = async (url: string, body: any, init?: Record<string, unknown>) => {
       responseBody = body;
-      context.sandbox.window.fetch(url, requestBody ? {body: requestBody} : undefined);
+      context.sandbox.window.fetch(url, init);
       await new Promise<void>(resolve => setTimeout(() => resolve(), 10));
     };
 
-    return {...context, respondWith};
+    const setResponse = (body: any) => {
+      responseBody = body;
+    };
+
+    return {...context, respondWith, requests, setResponse, pushedUrls};
   };
 
   const LIBRARY_RESPONSE = {
@@ -254,7 +296,7 @@ describe('BridgeScriptlet', () => {
     await respondWith(
       'https://music.youtube.com/youtubei/v1/browse',
       LIBRARY_RESPONSE,
-      LIBRARY_REQUEST,
+      {body: LIBRARY_REQUEST},
     );
 
     const library = messagesOfType(posted, 'LIBRARY').pop();
@@ -277,7 +319,7 @@ describe('BridgeScriptlet', () => {
     await respondWith(
       'https://music.youtube.com/youtubei/v1/browse',
       LIBRARY_RESPONSE,
-      '{"browseId":"FEmusic_home"}',
+      {body: '{"browseId":"FEmusic_home"}'},
     );
 
     expect(messagesOfType(posted, 'LIBRARY')).toHaveLength(0);
@@ -288,7 +330,7 @@ describe('BridgeScriptlet', () => {
     await respondWith(
       'https://music.youtube.com/youtubei/v1/browse',
       LIBRARY_RESPONSE,
-      LIBRARY_REQUEST,
+      {body: LIBRARY_REQUEST},
     );
     posted.length = 0;
 
@@ -346,11 +388,133 @@ describe('BridgeScriptlet', () => {
     expect(posted).toHaveLength(0);
   });
 
+  // 로그인했는데 "로그인이 필요합니다"로 뜨던 문제. DOM/ytcfg 대신 네트워크 신호를 본다.
+  it('InnerTube 응답의 loggedOut=false 로 로그인을 판정한다', async () => {
+    const {posted, respondWith} = boot('/');
+
+    await respondWith('https://music.youtube.com/youtubei/v1/browse', {
+      responseContext: {mainAppWebResponseContext: {loggedOut: false}},
+    });
+
+    const profile = messagesOfType(posted, 'PROFILE').pop();
+    expect(profile).toBeDefined();
+    expect(profile!.payload.isLoggedIn).toBe(true);
+  });
+
+  it('Authorization(SAPISIDHASH) 헤더만으로도 로그인을 판정한다', async () => {
+    const {posted, respondWith} = boot('/');
+
+    await respondWith(
+      'https://music.youtube.com/youtubei/v1/browse',
+      {},
+      {headers: {Authorization: 'SAPISIDHASH 1700000000_abcdef'}},
+    );
+
+    expect(messagesOfType(posted, 'PROFILE').pop()!.payload.isLoggedIn).toBe(true);
+  });
+
+  it('로그아웃 상태면 로그인으로 판정하지 않는다', async () => {
+    const {posted, respondWith} = boot('/');
+
+    await respondWith('https://music.youtube.com/youtubei/v1/browse', {
+      responseContext: {mainAppWebResponseContext: {loggedOut: true}},
+    });
+
+    const profiles = messagesOfType(posted, 'PROFILE');
+    expect(profiles.every(message => message.payload.isLoggedIn === false)).toBe(true);
+  });
+
+  // 보관함으로 "전체 로드"되어 들어온 경우 (SPA 라우팅 폴백 경로)
+  it('페이지에 박힌 ytInitialData 만으로도 보관함을 읽는다', () => {
+    const {posted} = boot('/library/playlists', LIBRARY_RESPONSE);
+
+    const library = messagesOfType(posted, 'LIBRARY').pop();
+    expect(library).toBeDefined();
+    expect(library!.payload).toHaveLength(2);
+  });
+
+  // 핵심 경로: 화면 이동 없이 InnerTube 를 직접 호출해 보관함을 가져온다.
+  describe('InnerTube 직접 호출', () => {
+    const AUTHED_REQUEST = {
+      headers: {
+        Authorization: 'SAPISIDHASH 1700000000_abcdef',
+        'X-Goog-Visitor-Id': 'CgtBQkNERUZH',
+        'X-YouTube-Client-Name': '67',
+      },
+      body: JSON.stringify({context: {client: {clientName: 'WEB_REMIX'}}, browseId: 'FEmusic_home'}),
+    };
+
+    it('확보한 인증으로 보관함 요청을 직접 만들어 보내고 응답을 파싱한다', async () => {
+      const {sandbox, posted, respondWith, requests, setResponse} = boot('/');
+
+      // 1) YTM 이 인증된 요청을 한 번 보낸다 -> 헤더/context 확보
+      await respondWith('https://music.youtube.com/youtubei/v1/browse', {}, AUTHED_REQUEST);
+
+      // 2) 앱이 보관함을 요청한다 -> 우리가 직접 browse 를 호출해야 한다
+      requests.length = 0;
+      posted.length = 0;
+      setResponse(LIBRARY_RESPONSE);
+      sandbox.window.__YTM.openLibrary();
+      await new Promise<void>(resolve => setTimeout(() => resolve(), 20));
+
+      expect(requests).toHaveLength(1);
+      const sent = requests[0];
+      expect(sent.url).toContain('/youtubei/v1/browse');
+      expect(sent.init.method).toBe('POST');
+      // 확보한 인증 헤더를 그대로 재사용해야 한다
+      expect(sent.init.headers.Authorization).toBe('SAPISIDHASH 1700000000_abcdef');
+      expect(sent.init.headers['X-Goog-Visitor-Id']).toBe('CgtBQkNERUZH');
+      // 보관함 browseId 로 요청해야 한다
+      const body = JSON.parse(sent.init.body);
+      expect(body.browseId).toBe('FEmusic_liked_playlists');
+      expect(body.context.client.clientName).toBe('WEB_REMIX');
+
+      // 3) 응답이 재생목록으로 파싱되어야 한다
+      const library = messagesOfType(posted, 'LIBRARY').pop();
+      expect(library).toBeDefined();
+      expect(library!.payload).toHaveLength(2);
+    });
+
+    it('인증 헤더가 없어도 일단 확보하고, 인증된 요청이 오면 그것으로 덮어쓴다', async () => {
+      const {sandbox, respondWith, requests, setResponse} = boot('/');
+
+      // 쿠키만으로 인증되는 클라이언트도 있으므로 Authorization 없이도 확보한다
+      await respondWith('https://music.youtube.com/youtubei/v1/browse', {}, {
+        body: JSON.stringify({context: {client: {}}, browseId: 'FEmusic_home'}),
+      });
+
+      requests.length = 0;
+      setResponse(LIBRARY_RESPONSE);
+      sandbox.window.__YTM.openLibrary();
+      await new Promise<void>(resolve => setTimeout(() => resolve(), 20));
+
+      expect(requests).toHaveLength(1);
+      expect(requests[0].init.headers.Authorization).toBeUndefined();
+
+      // 이후 인증된 요청이 보이면 그 헤더로 갱신되어야 한다
+      await respondWith('https://music.youtube.com/youtubei/v1/browse', {}, AUTHED_REQUEST);
+      requests.length = 0;
+      sandbox.window.__YTM.openLibrary();
+      await new Promise<void>(resolve => setTimeout(() => resolve(), 20));
+
+      expect(requests[0].init.headers.Authorization).toBe('SAPISIDHASH 1700000000_abcdef');
+    });
+  });
+
+  it('업셀 페이지로의 SPA 라우팅만 막고 나머지는 통과시킨다', () => {
+    const {sandbox, pushedUrls} = boot('/watch');
+
+    sandbox.window.history.pushState({}, '', '/musicpremium');
+    sandbox.window.history.pushState({}, '', '/watch?v=abc');
+
+    expect(pushedUrls).toEqual(['/watch?v=abc']);
+  });
+
   it('네이티브가 호출할 제어 API 를 모두 노출한다', () => {
     const {sandbox} = boot();
 
     const api = sandbox.window.__YTM;
-    ['play', 'pause', 'toggle', 'next', 'prev', 'seek', 'playPlaylist', 'openLibrary', 'goHome', 'resync'].forEach(
+    ['play', 'pause', 'toggle', 'next', 'prev', 'seek', 'playPlaylist', 'openLibrary', 'resync'].forEach(
       method => expect(typeof api[method]).toBe('function'),
     );
   });

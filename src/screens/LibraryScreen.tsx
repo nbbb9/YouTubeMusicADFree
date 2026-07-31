@@ -1,12 +1,13 @@
 import React, {useCallback} from 'react';
 import {ActivityIndicator, FlatList, Image, Text, TouchableOpacity, View} from 'react-native';
 
-import type {Playlist} from '../core/bridge/BridgeTypes';
+import type {Diagnostics, Playlist} from '../core/bridge/BridgeTypes';
 
 interface LibraryScreenProps {
   playlists: Playlist[];
   isLoading: boolean;
   isLoggedIn: boolean;
+  diagnostics: Diagnostics | null;
   onSelect(playlist: Playlist): void;
   onRefresh(): void;
 }
@@ -15,6 +16,7 @@ export const LibraryScreen = ({
   playlists,
   isLoading,
   isLoggedIn,
+  diagnostics,
   onSelect,
   onRefresh,
 }: LibraryScreenProps) => {
@@ -73,6 +75,28 @@ export const LibraryScreen = ({
     );
   };
 
+  /** 왜 비었는지 추측하지 않아도 되도록, 스피너와 무관하게 항상 아래에 표시한다. */
+  const renderDiagnostics = () => {
+    if (!diagnostics) {
+      return null;
+    }
+    return (
+      <View className="mt-8 p-3 bg-zinc-900 rounded-xl">
+        <Text className="text-zinc-600 text-xs font-bold">진단</Text>
+        <Text className="text-zinc-500 text-xs mt-1">경로 {diagnostics.path}</Text>
+        <Text className="text-zinc-500 text-xs">
+          로그인 {diagnostics.loggedIn ? 'O' : 'X'} · 인증확보{' '}
+          {diagnostics.authCaptured ? 'O' : 'X'} · 직접호출 {diagnostics.directStatus || '-'}
+        </Text>
+        <Text className="text-zinc-500 text-xs">
+          browse {diagnostics.browseSeen}건 · 초기데이터{' '}
+          {diagnostics.initialDataSeen ? 'O' : 'X'} · 파싱 {diagnostics.lastFound}개
+          {diagnostics.navFallback ? ' · SPA실패' : ''}
+        </Text>
+      </View>
+    );
+  };
+
   return (
     <FlatList
       data={playlists}
@@ -80,6 +104,7 @@ export const LibraryScreen = ({
       renderItem={renderItem}
       ListHeaderComponent={<Text className="text-white text-2xl font-bold mb-5">내 보관함</Text>}
       ListEmptyComponent={renderEmpty}
+      ListFooterComponent={renderDiagnostics}
       refreshing={isLoading && playlists.length > 0}
       onRefresh={onRefresh}
       contentContainerClassName="px-4 pt-4 pb-32"

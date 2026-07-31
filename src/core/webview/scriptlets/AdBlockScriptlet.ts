@@ -19,13 +19,30 @@ import type {IScriptlet} from './IScriptlet';
  *
  * document-start 시점(injectedJavaScriptBeforeContentLoaded)에 주입되어야 한다.
  */
+export interface AdBlockOptions {
+  /**
+   * InnerTube 응답에서 광고 편성 필드를 지울지 여부.
+   *
+   * 끄면 광고가 정상적으로 편성되지만, 재생된 광고는 여전히 스킵된다.
+   * YouTube 가 차단을 탐지해 Premium 업셀로 재생을 막는 경우에 대비한 안전판이다.
+   */
+  pruneManifest?: boolean;
+}
+
 export class AdBlockScriptlet implements IScriptlet {
+  private readonly pruneManifest: boolean;
+
+  constructor(options: AdBlockOptions = {}) {
+    this.pruneManifest = options.pruneManifest !== false;
+  }
+
   getSource(): string {
     return `
 (function () {
   if (window.__YTM_ADBLOCK__) { return; }
   window.__YTM_ADBLOCK__ = true;
 
+  var PRUNE_MANIFEST = ${this.pruneManifest};
   var blockedCount = 0;
 
   function report() {
@@ -97,6 +114,8 @@ export class AdBlockScriptlet implements IScriptlet {
     return root;
   }
 
+  if (PRUNE_MANIFEST) {
+
   var nativeParse = JSON.parse;
   JSON.parse = function (text, reviver) {
     var result = nativeParse.call(this, text, reviver);
@@ -126,6 +145,8 @@ export class AdBlockScriptlet implements IScriptlet {
       set: function (value) { initialPlayerResponse = prune(value); }
     });
   } catch (e) {}
+
+  }  /* end if (PRUNE_MANIFEST) */
 
   /* ------------------------------------------------------------------ *
    * 2. brave-video-bg-play (MIT, mozilla/video-bg-play 기반)
@@ -164,6 +185,15 @@ export class AdBlockScriptlet implements IScriptlet {
     '.ytp-ad-overlay-close-button'
   ].join(',');
 
+  /* 광고가 재생 중일 때만 존재하는 엘리먼트들. 클래스만 믿으면 안 된다. */
+  var AD_UI_SELECTOR = [
+    '.ytp-ad-player-overlay',
+    '.ytp-ad-player-overlay-layout',
+    '.ytp-ad-preview-container',
+    '.ytp-ad-skip-button-container',
+    '.ytp-ad-duration-remaining'
+  ].join(',');
+
   window.__YTM_SKIP_AD__ = function () {
     var player = document.getElementById('movie_player');
     if (!player || !player.classList) { return; }
@@ -178,6 +208,14 @@ export class AdBlockScriptlet implements IScriptlet {
       report();
       return;
     }
+
+    /*
+     * 여기서부터는 영상을 끝으로 밀어버리는 파괴적인 동작이다.
+     * ad-showing 클래스는 광고가 끝난 뒤에도 남아 있는 경우가 있어서,
+     * 클래스만 보고 실행하면 멀쩡한 곡을 스킵해 버린다.
+     * 그래서 "실제 광고 UI 가 DOM 에 있을 때"만 실행한다.
+     */
+    if (!document.querySelector(AD_UI_SELECTOR)) { return; }
 
     var media = document.querySelector('video');
     if (media && isFinite(media.duration) && media.duration > 0) {

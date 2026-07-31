@@ -28,12 +28,33 @@ export interface Playlist {
   thumbnailUrl: string;
 }
 
+/** 보관함이 비었을 때 원인을 화면에서 바로 알아보기 위한 진단 정보. */
+export interface Diagnostics {
+  path: string;
+  loggedIn: boolean;
+  /** 가로챈 browse 응답 수 */
+  browseSeen: number;
+  /** 페이지에 박힌 ytInitialData 를 읽었는지 */
+  initialDataSeen: boolean;
+  /** 마지막 파싱에서 찾은 재생목록 수 */
+  lastFound: number;
+  /** SPA 라우팅이 실패해 폴백했는지 */
+  navFallback: boolean;
+  /** InnerTube 인증 헤더를 확보했는지 */
+  authCaptured: boolean;
+  /** 직접 호출 결과: '' | 'no-auth' | 'pending' | 'ok' | 'empty' | 'fail:...' */
+  directStatus: string;
+  /** /musicpremium 업셀 페이지 탈출 시도 횟수 */
+  premiumEscapes: number;
+}
+
 export type WebToNativeMessage =
   | {type: 'READY'}
   | {type: 'TRACK'; payload: TrackState}
   | {type: 'PROFILE'; payload: UserProfile}
   | {type: 'LIBRARY'; payload: Playlist[]}
   | {type: 'ADBLOCK'; payload: {blocked: number}}
+  | {type: 'DIAG'; payload: Diagnostics}
   | {type: 'LOG'; payload: string};
 
 export const EMPTY_TRACK: TrackState = {
@@ -126,6 +147,26 @@ export function parseWebMessage(raw: string): WebToNativeMessage | null {
         return null;
       }
       return {type: 'ADBLOCK', payload: {blocked: num(payload.blocked)}};
+    }
+
+    case 'DIAG': {
+      if (!isRecord(payload)) {
+        return null;
+      }
+      return {
+        type: 'DIAG',
+        payload: {
+          path: str(payload.path),
+          loggedIn: payload.loggedIn === true,
+          browseSeen: num(payload.browseSeen),
+          initialDataSeen: payload.initialDataSeen === true,
+          lastFound: num(payload.lastFound),
+          navFallback: payload.navFallback === true,
+          authCaptured: payload.authCaptured === true,
+          directStatus: str(payload.directStatus),
+          premiumEscapes: num(payload.premiumEscapes),
+        },
+      };
     }
 
     case 'LOG':
