@@ -1,0 +1,27 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="512" height="512" rx="256" fill="url(#bg-gradient)"/>
+
+  <circle cx="256" cy="256" r="160" fill="url(#glow-gradient)" opacity="0.3"/>
+
+  <circle cx="256" cy="256" r="140" stroke="url(#red-gradient)" stroke-width="6" stroke-dasharray="10 16" stroke-linecap="round" opacity="0.7"/>
+
+  <circle cx="256" cy="256" r="105" fill="#141419" stroke="#262630" stroke-width="4"/>
+  <circle cx="256" cy="256" r="70" stroke="#2E2E3B" stroke-width="2" stroke-dasharray="6 6"/>
+
+  <path d="M225 185C225 176.906 234.103 172.126 241.103 176.677L331.103 237.802C337.036 241.832 337.036 250.668 331.103 254.698L241.103 315.823C234.103 320.374 225 315.594 225 307.5V185Z" fill="url(#red-gradient)"/>
+
+  <defs>
+    <linearGradient id="bg-gradient" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0D0D11"/>
+      <stop offset="1" stop-color="#1A1A24"/>
+    </linearGradient>
+    <linearGradient id="red-gradient" x1="180" y1="180" x2="340" y2="340" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FF1E4B"/>
+      <stop offset="1" stop-color="#CC0000"/>
+    </linearGradient>
+    <radialGradient id="glow-gradient" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(256 256) rotate(90) scale(160)">
+      <stop stop-color="#FF0033"/>
+      <stop offset="1" stop-color="#FF0033" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+</svg>
