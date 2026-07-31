@@ -206,6 +206,36 @@ cd android && ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,a
 
 ---
 
+## 백그라운드 재생 — 어디까지 되는가
+
+| 상황 | 결과 |
+|---|---|
+| 앱 안에서 탭 전환(플레이어 ↔ 보관함) | ✅ 끊기지 않음 |
+| 재생목록 상세 열기 | ✅ 끊기지 않음 |
+| 홈으로 나가기 / 화면 잠금 | ❌ 멈춤 (아래 참고) |
+
+앱 안에서 끊기던 문제는 **화면 이동을 없애서** 해결했다. 예전에는 보관함을 열 때
+SPA 를 보관함 페이지로 이동시켰기 때문에 `/watch` 를 떠나며 음악이 끊겼다.
+지금은 InnerTube 를 직접 호출해 데이터만 가져오므로 페이지가 그대로 있다.
+
+홈/잠금은 아직 안 된다. 시도한 것과 결과를 남겨 둔다.
+
+| 시도 | 결과 |
+|---|---|
+| 포그라운드 서비스 (`PlaybackService`) | ✅ 프로세스는 회수되지 않음 |
+| `document.hidden` 고정 (brave-video-bg-play) | 유튜브의 자체 정지는 막음 |
+| RN 타이머로 웹뷰 찌르기 (`nudge`) | ✅ 웹뷰가 응답은 함 (웹뷰 자체 타이머는 얼어 있음) |
+| `WebView.onResume()` + `resumeTimers()` | ❌ 재생 위치가 흐르지 않음 |
+| `onWindowVisibilityChanged` 리플렉션 호출 | ❌ 효과 없음 (제거함) |
+
+원인은 크로미움이 **창 가시성**을 근거로 백그라운드 WebView 의 미디어 파이프라인을
+끊어 버리는 것이다. 실기기 로그에서 재생 위치가 `t=154` 에 고정된 채 재생/정지만
+반복하는 것으로 확인했다.
+
+남은 방법은 `WebView` 를 상속해 `onWindowVisibilityChanged` 를 영구히 덮어쓰는 것인데,
+`react-native-webview` 를 `patch-package` 로 수정해야 한다. 서드파티 라이브러리를
+포크하는 셈이라 판단이 필요해 남겨 두었다.
+
 ## 알려진 한계
 
 - **구글 로그인 차단**: 가장 큰 위험 요소. 구글은 임베디드 WebView 로그인을 정책적으로
@@ -234,20 +264,79 @@ cd android && ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,a
 ## 구조
 
 ```
-App.tsx                                   화면 조립 + 상태
+index.js                        → src/app/App
 src/
-├── components/HeadlessYoutubeCore.tsx    WebView 호스트 + 명령 API
-├── screens/
-│   ├── PlayerScreen.tsx
-│   └── LibraryScreen.tsx
-└── core/
-    ├── config/AppConfig.ts               URL·상수
-    ├── bridge/BridgeTypes.ts             통신 계약 + 검증
-    └── webview/
-        ├── UserAgentProvider.ts
-        └── scriptlets/
-            ├── IScriptlet.ts
-            ├── AdBlockScriptlet.ts       광고 차단
-            ├── BridgeScriptlet.ts        상태 관측 + 제어
-            └── index.ts                  주입 페이로드 조립
+├── app/                        앱 셸 (조립만 한다)
+│   ├── App.tsx                 프로바이더
+│   ├── AppShell.tsx            탭 전환 + 화면 배치
+│   └── components/             AppHeader, TabBar
+│
+├── core/                       도메인 엔진 (화면을 모른다)
+│   └── youtube/
+│       ├── HeadlessYoutubeCore.tsx   WebView 호스트 + 명령 API
+│       ├── useYoutubeSession.ts      ★ 엔진 <-> 앱 상태의 유일한 접점
+│       ├── messageParser.ts          웹 메시지 검증
+│       ├── userAgent.ts
+│       └── scriptlets/               주입 스크립트
+│
+├── features/                   사용자 기능 (여기에 폴더를 추가하며 확장)
+│   ├── player/{screens,components}
+│   ├── library/{screens,components}
+│   └── auth/components
+│
+├── design/                     디자인 시스템
+│   ├── tokens.js               ★ 색·둥글기 단일 출처 (tailwind.config.js 와 공유)
+│   ├── tokens.d.ts
+│   └── components/             CircleButton, PillButton
+│
+├── types/                      도메인 타입 (값 없음, 타입만)
+│   ├── models.ts               TrackState, UserProfile, Playlist
+│   ├── bridge.ts               WebToNativeMessage, Diagnostics
+│   └── player.ts               YoutubeController, AppTab
+│
+├── utils/                      순수 함수
+│   ├── time.ts                 formatDuration, progressRatio
+│   └── guards.ts               unknown 좁히기
+│
+└── config/                     상수
+    ├── urls.ts
+    └── defaults.ts
 ```
+
+### 의존 방향
+
+```
+app  →  features  →  design
+ ↓         ↓           ↓
+core  →  types / utils / config
+```
+
+위에서 아래로만 의존한다. `core` 는 화면을 모르고, `types`/`utils` 는 아무것도 모른다.
+그래서 화면을 갈아엎어도 엔진은 그대로고, 엔진을 바꿔도 화면은 그대로다.
+
+### 경로 별칭
+
+`@/` 가 `src/` 를 가리킨다 (`babel.config.js` + `tsconfig.json` + `jest.config.js` 3곳이 짝을 이룬다).
+폴더를 옮겨도 `../../../` 가 깨지지 않는다.
+
+```ts
+import type {TrackState} from '@/types';
+import {formatDuration} from '@/utils';
+import {CircleButton} from '@/design';
+```
+
+### 확장할 때
+
+| 하고 싶은 것 | 손댈 곳 |
+|---|---|
+| 화면 추가 | `features/<이름>/` 폴더 + `types/player.ts` 의 `AppTab` + `app/components/TabBar.tsx` 의 `TABS` |
+| 테마 변경 | `design/tokens.js` **한 곳** (tailwind 와 앱 코드가 같이 따라온다) |
+| 공용 버튼 추가 | `design/components/` |
+| 재생 명령 추가 | `types/player.ts` 의 `YoutubeController` → `HeadlessYoutubeCore` → 스크립트의 `window.__YTM` |
+
+### 주입 스크립트를 왜 안 쪼갰나
+
+`BridgeScriptlet` 은 1000줄이 넘지만 하나의 IIFE 다. 안의 함수들이 `innertube`,
+`sessionLoggedIn`, `diag` 같은 클로저 변수를 공유하기 때문에, 파일만 나누면
+"어느 조각이 어느 변수를 건드리는지" 를 추적할 수 없는 숨은 결합이 생긴다.
+파일 경계보다 섹션 주석이 더 정직해서 한 파일로 둔다.
