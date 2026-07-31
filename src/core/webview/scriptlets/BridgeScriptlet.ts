@@ -691,8 +691,8 @@ export class BridgeScriptlet implements IScriptlet {
   }
 
   function pause() {
-    /* 사용자가 직접 멈춘 것이므로 자동재생 감시를 즉시 해제한다(재생 강제 방지). */
-    playbackDeadline = 0;
+    /* 사용자가 직접 멈춘 것이므로 되살리기를 중단한다. */
+    stopWantingPlayback();
     var player = moviePlayer();
     try {
       if (player && typeof player.pauseVideo === 'function') { player.pauseVideo(); return; }
@@ -704,27 +704,27 @@ export class BridgeScriptlet implements IScriptlet {
 
   function toggle() {
     var media = mediaEl();
-    if (!media) { play(); return; }
-    if (media.paused) { play(); } else { pause(); }
+    if (!media) { requestPlayback(); play(); return; }
+    if (media.paused) { requestPlayback(); play(); } else { pause(); }
     emitTrack(true);
   }
 
   function next() {
     var player = moviePlayer();
     try {
-      if (player && typeof player.nextVideo === 'function') { player.nextVideo(); requestPlayback(10000); return; }
+      if (player && typeof player.nextVideo === 'function') { player.nextVideo(); requestPlayback(); return; }
     } catch (e) {}
     clickFirst('.next-button, tp-yt-paper-icon-button.next-button');
-    requestPlayback(10000);
+    requestPlayback();
   }
 
   function prev() {
     var player = moviePlayer();
     try {
-      if (player && typeof player.previousVideo === 'function') { player.previousVideo(); requestPlayback(10000); return; }
+      if (player && typeof player.previousVideo === 'function') { player.previousVideo(); requestPlayback(); return; }
     } catch (e) {}
     clickFirst('.previous-button, tp-yt-paper-icon-button.previous-button');
-    requestPlayback(10000);
+    requestPlayback();
   }
 
   function seek(seconds) {
@@ -796,17 +796,46 @@ export class BridgeScriptlet implements IScriptlet {
    * 자동 재생 보장 (모바일 WebView 의 자동재생 차단 대응)
    * ================================================================== */
 
-  var playbackDeadline = 0;
+  /*
+   * "사용자가 재생을 원하는 상태인가" 를 앱이 직접 들고 있는다.
+   *
+   * 시간 제한(예: 25초) 방식으로는 부족했다. YouTube 는 비프리미엄 계정의 웹 재생을
+   * 몇 초마다 임의로 일시정지시키는데(실기기 로그: t=6 -> 정지 -> t=9 -> 정지,
+   * ended=false, 광고 아님), 다시 play() 하면 이어서 잘 재생된다.
+   * 그래서 "사용자가 멈추지 않았다면 계속 이어 재생한다"는 의도를 유지한다.
+   */
+  var userWantsPlayback = false;
+  var resumeAttempts = 0;
 
-  function requestPlayback(durationMs) {
-    playbackDeadline = Date.now() + (durationMs || 15000);
+  function requestPlayback() {
+    userWantsPlayback = true;
+    resumeAttempts = 0;
+  }
+
+  function stopWantingPlayback() {
+    userWantsPlayback = false;
+    resumeAttempts = 0;
   }
 
   function enforcePlayback() {
-    if (Date.now() > playbackDeadline) { return; }
+    if (!userWantsPlayback) { return; }
+
     var media = mediaEl();
-    if (media && !media.paused && media.readyState > 2) {
-      playbackDeadline = 0;
+    if (!media) { return; }
+
+    if (!media.paused) { resumeAttempts = 0; return; }
+
+    /* 곡이 끝난 것은 정상이다. 다음 곡은 YTM 이 알아서 넘긴다. */
+    if (media.ended) { return; }
+
+    /*
+     * 되살리기를 무한정 시도하지는 않는다. 60번(약 1분) 연속 실패하면
+     * 우리가 어찌할 수 없는 상태이므로 포기하고 UI 에 정지로 보여 준다.
+     */
+    resumeAttempts++;
+    if (resumeAttempts > 60) {
+      log('재생 복구 실패 - 포기');
+      stopWantingPlayback();
       return;
     }
     play();
@@ -963,7 +992,7 @@ export class BridgeScriptlet implements IScriptlet {
                '&list=' + encodeURIComponent(playlistId);
       }
       navigate(path);
-      requestPlayback(25000);
+      requestPlayback();
     },
 
     openLibrary: function () {

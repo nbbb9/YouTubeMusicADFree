@@ -75,9 +75,12 @@ export const LibraryScreen = ({
     );
   };
 
-  /** 왜 비었는지 추측하지 않아도 되도록, 스피너와 무관하게 항상 아래에 표시한다. */
+  /**
+   * 목록이 비었을 때만 보여 준다. 왜 비었는지 추측하지 않아도 되도록
+   * 스피너와 무관하게(= ListEmptyComponent 가 아니라 푸터로) 항상 렌더한다.
+   */
   const renderDiagnostics = () => {
-    if (!diagnostics) {
+    if (!diagnostics || playlists.length > 0) {
       return null;
     }
     return (
