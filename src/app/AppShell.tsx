@@ -1,5 +1,5 @@
-import React, {useCallback, useState} from 'react';
-import {View} from 'react-native';
+import React, {useCallback, useEffect, useState} from 'react';
+import {BackHandler, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {HeadlessYoutubeCore, useYoutubeSession} from '@/core/youtube';
@@ -72,6 +72,39 @@ export const AppShell = () => {
     },
     [actions, openedPlaylist],
   );
+
+  /*
+   * 안드로이드 뒤로가기.
+   *
+   * 다른 앱과 같은 감각을 주려면 "한 단계씩 되돌아가기" 여야 한다.
+   * 아무 데서나 앱이 꺼지면 재생 중이던 음악까지 같이 죽는다.
+   *
+   *   로그인 오버레이  -> 닫기
+   *   재생목록 상세    -> 목록으로
+   *   보관함 탭        -> 플레이어 탭
+   *   플레이어 탭      -> 앱 종료 (기본 동작에 맡긴다)
+   *
+   * true 를 돌려주면 우리가 처리했다는 뜻이라 앱이 꺼지지 않는다.
+   */
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (state.isSignInVisible) {
+        actions.closeSignIn();
+        return true;
+      }
+      if (tab === 'LIBRARY' && openedPlaylist) {
+        setOpenedPlaylist(null);
+        return true;
+      }
+      if (tab === 'LIBRARY') {
+        setTab('PLAYER');
+        return true;
+      }
+      return false;
+    });
+
+    return () => subscription.remove();
+  }, [state.isSignInVisible, tab, openedPlaylist, actions]);
 
   const handlePlayAll = useCallback(() => {
     if (!openedPlaylist) {

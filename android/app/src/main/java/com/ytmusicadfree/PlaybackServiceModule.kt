@@ -7,11 +7,19 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.UiThreadUtil
+import com.facebook.react.modules.core.DeviceEventManagerModule
 
 /**
- * JS 에서 포그라운드 서비스를 켜고 끄기 위한 다리.
+ * JS 와 포그라운드 서비스를 잇는 다리.
  *
- * JS 쪽 사용처는 src/core/youtube/playbackService.ts 하나뿐이다.
+ * 방향이 둘이다.
+ *   JS -> 네이티브 : 재생 상태가 바뀌면 알림을 갱신한다 (start/stop)
+ *   네이티브 -> JS : 알림·잠금화면·이어폰 버튼을 누르면 이벤트를 보낸다
+ *
+ * 소리는 WebView 가 내므로, 버튼이 눌려도 네이티브는 스스로 할 수 있는 게 없다.
+ * 반드시 JS 를 거쳐 WebView 의 플레이어를 조작해야 한다.
+ *
+ * JS 쪽 짝은 src/core/youtube/playbackService.ts 하나뿐이다.
  */
 class PlaybackServiceModule(
     private val reactContext: ReactApplicationContext,
@@ -19,16 +27,37 @@ class PlaybackServiceModule(
 
     override fun getName(): String = NAME
 
-    /**
-     * 재생 시작을 알린다. 이미 켜져 있으면 알림 문구만 바뀐다.
-     * 알림에 곡 정보를 실어 두면 잠금화면에서도 무엇이 재생 중인지 보인다.
-     */
-    @ReactMethod
-    fun start(title: String, artist: String) {
-        runCatching { PlaybackService.start(reactContext, title, artist) }
+    init {
+        // 알림 버튼 -> JS 이벤트
+        PlaybackService.commandListener = { command -> emitCommand(command) }
     }
 
-    /** 재생이 멈췄다. 서비스를 내려 OS 가 자원을 회수할 수 있게 한다. */
+    override fun invalidate() {
+        PlaybackService.commandListener = null
+        super.invalidate()
+    }
+
+    private fun emitCommand(command: String) {
+        if (!reactContext.hasActiveReactInstance()) {
+            return
+        }
+        runCatching {
+            reactContext
+                .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                .emit(EVENT_NAME, command)
+        }
+    }
+
+    /**
+     * 재생이 시작됐거나 곡·상태가 바뀌었다.
+     * 이미 서비스가 떠 있으면 알림 내용만 갱신된다.
+     */
+    @ReactMethod
+    fun start(title: String, artist: String, isPlaying: Boolean) {
+        runCatching { PlaybackService.start(reactContext, title, artist, isPlaying) }
+    }
+
+    /** 재생이 끝났다. 서비스를 내려 OS 가 자원을 회수할 수 있게 한다. */
     @ReactMethod
     fun stop() {
         runCatching { PlaybackService.stop(reactContext) }
@@ -37,16 +66,9 @@ class PlaybackServiceModule(
     /**
      * 백그라운드로 밀린 WebView 를 깨운다.
      *
-     * 앱이 뒤로 가면 크로미움이 그 WebView 의 타이머와 미디어 파이프라인을 정지시킨다.
-     * JS 로 play() 를 아무리 불러도 재생 위치가 1초도 흐르지 않는다
-     * (실기기 로그: t=159 에 멈춘 채 재생/정지만 반복).
-     *
-     * WebView.onResume() / resumeTimers() 로 타이머는 되살아나지만,
-     * 크로미움이 창 가시성(onWindowVisibilityChanged)을 근거로 끊은 미디어
-     * 파이프라인까지는 되돌리지 못한다 —— 실기기에서 재생 위치가 t=154 에 멈춘 채
-     * 움직이지 않는 것으로 확인했다. 완전한 해결은 WebView 를 상속해
-     * onWindowVisibilityChanged 를 덮어써야 하고, 그건 react-native-webview 를
-     * 패치해야 가능하다. 여기서는 할 수 있는 만큼만 되살린다.
+     * 크로미움은 창이 안 보이면 그 WebView 의 타이머를 멈춘다.
+     * onWindowVisibilityChanged 는 라이브러리 패치로 막아 두었지만
+     * (patches/react-native-webview+13.16.1.patch), 타이머 쪽은 여기서 한 번 더 깨워 준다.
      */
     @ReactMethod
     fun resumeWebViews() {
@@ -79,7 +101,17 @@ class PlaybackServiceModule(
         }
     }
 
+    /* RN 0.65+ 는 이 두 개가 없으면 addListener 경고를 낸다. */
+    @ReactMethod
+    fun addListener(eventName: String) = Unit
+
+    @ReactMethod
+    fun removeListeners(count: Int) = Unit
+
     companion object {
         const val NAME = "PlaybackService"
+
+        /** JS 가 구독하는 이벤트 이름. */
+        const val EVENT_NAME = "PlaybackServiceCommand"
     }
 }
