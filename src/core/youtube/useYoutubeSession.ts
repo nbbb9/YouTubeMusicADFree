@@ -5,7 +5,6 @@ import {
   EMPTY_TRACK,
   LIBRARY_TIMEOUT_MS,
   PLAYBACK_NUDGE_MS,
-  SERVICE_STOP_DELAY_MS,
   YT_ORIGIN,
 } from '@/config';
 import type {
@@ -21,8 +20,9 @@ import type {HeadlessYoutubeCoreProps} from './HeadlessYoutubeCore';
 import {
   ensureNotificationPermission,
   resumeWebViews,
-  startPlaybackService,
   stopPlaybackService,
+  subscribeToPlaybackCommands,
+  updatePlaybackNotification,
 } from './playbackService';
 
 /** 화면이 읽기만 하는 세션 상태. */
@@ -77,6 +77,12 @@ export function useYoutubeSession(): YoutubeSession {
   /* 웹뷰 콜백은 렌더 사이클 밖에서 오므로 최신 값을 ref 로 따로 들고 있는다. */
   const signInVisibleRef = useRef(false);
   const lastUrlRef = useRef('');
+
+  /*
+   * 알림 버튼 구독은 한 번만 등록한다. 그 콜백이 늘 최신 actions 를 보도록
+   * ref 로 건네준다 —— 구독을 actions 에 의존시키면 렌더마다 재구독하게 된다.
+   */
+  const actionsRef = useRef<YoutubeSessionActions | null>(null);
 
   const [track, setTrack] = useState<TrackState>(EMPTY_TRACK);
   const [profile, setProfile] = useState<UserProfile>(EMPTY_PROFILE);
@@ -140,42 +146,22 @@ export function useYoutubeSession(): YoutubeSession {
   }, []);
 
   /*
-   * 재생 중에만 포그라운드 서비스를 띄운다.
+   * 재생 알림.
    *
    * 소리는 WebView 가 내지만, 화면을 끄거나 홈으로 나가면 OS 가 프로세스를
-   * 회수하면서 WebView 째로 죽여 버린다. 서비스가 떠 있으면 그 대상에서 빠진다.
-   * 곡 정보를 같이 넘겨 잠금화면 알림에 무엇이 재생 중인지 보이게 한다.
+   * 회수하면서 WebView 째로 죽여 버린다. 포그라운드 서비스가 떠 있으면 빠진다.
    *
-   * 정지 시 곧바로 내리지 않고 잠깐 기다리는 이유:
-   * 백그라운드로 나가는 순간 유튜브가 한 번 일시정지를 걸고 우리가 곧바로
-   * 되살리는데(enforcePlayback), 그때마다 서비스를 껐다 켜면 알림이 깜빡이고
-   * 하필 그 짧은 틈에 프로세스가 회수될 수도 있다.
+   * 일시정지해도 알림을 내리지 않는다. 음악 앱은 멈춘 상태에서도 알림에 남아 있어야
+   * 거기서 다시 재생할 수 있다 —— 내려 버리면 앱을 열어야만 재개할 수 있다.
+   * 정리는 앱이 종료될 때 한 번만 한다.
    */
-  const stopServiceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   useEffect(() => {
-    const cancelPendingStop = () => {
-      if (stopServiceTimer.current) {
-        clearTimeout(stopServiceTimer.current);
-        stopServiceTimer.current = null;
-      }
-    };
-
-    if (track.isPlaying) {
-      cancelPendingStop();
-      startPlaybackService(track.title, track.artist);
+    /* 아직 아무것도 고르지 않았으면 알림을 띄울 이유가 없다. */
+    if (!track.videoId) {
       return;
     }
-
-    if (!stopServiceTimer.current) {
-      stopServiceTimer.current = setTimeout(() => {
-        stopServiceTimer.current = null;
-        stopPlaybackService();
-      }, SERVICE_STOP_DELAY_MS);
-    }
-
-    return cancelPendingStop;
-  }, [track.isPlaying, track.title, track.artist]);
+    updatePlaybackNotification(track.title, track.artist, track.isPlaying);
+  }, [track.videoId, track.isPlaying, track.title, track.artist]);
 
   /*
    * 백그라운드 재생 유지.
@@ -200,6 +186,29 @@ export function useYoutubeSession(): YoutubeSession {
     }, PLAYBACK_NUDGE_MS);
 
     return () => clearInterval(timer);
+  }, []);
+
+  /*
+   * 알림·잠금화면·이어폰의 재생 버튼.
+   *
+   * 네이티브는 소리를 직접 다루지 않으므로(소리는 WebView 가 낸다) 버튼이 눌리면
+   * 이벤트로 넘어오고, 여기서 화면의 버튼과 똑같은 동작으로 이어 준다.
+   * actions 를 그대로 쓰기 때문에 재생 의도(wantsPlaybackRef)도 함께 갱신된다.
+   */
+  useEffect(() => {
+    return subscribeToPlaybackCommands(command => {
+      const current = actionsRef.current;
+      if (!current) {
+        return;
+      }
+      if (command === 'toggle') {
+        current.toggle();
+      } else if (command === 'next') {
+        current.next();
+      } else if (command === 'prev') {
+        current.prev();
+      }
+    });
   }, []);
 
   /* 알림 권한은 첫 렌더에 한 번만 물어본다. 거부해도 재생 자체는 된다. */
@@ -293,6 +302,8 @@ export function useYoutubeSession(): YoutubeSession {
     }),
     [openPlaylist, refreshLibrary, openSignIn, closeSignIn],
   );
+
+  actionsRef.current = actions;
 
   const state = useMemo<YoutubeSessionState>(
     () => ({
