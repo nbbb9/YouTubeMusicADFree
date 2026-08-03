@@ -19,21 +19,31 @@ import type {IScriptlet} from './IScriptlet';
  *
  * document-start 시점(injectedJavaScriptBeforeContentLoaded)에 주입되어야 한다.
  */
+/**
+ * InnerTube 응답의 광고 편성 필드를 어떻게 다룰지.
+ *
+ *  empty   빈 값으로 해소한다(기본). 플레이어는 "광고 슬롯은 처리됐고 편성된 것이
+ *          없다"로 읽고 곧바로 본편으로 넘어간다.
+ *  delete  필드를 통째로 지운다(uBO json-prune 원본 방식).
+ *  off     건드리지 않는다. 광고는 정상 편성되고 DOM 단계의 스킵만 동작한다.
+ *
+ * 기본값이 empty 인 이유는 실기기 측정이다. delete 로는 플레이어가 버퍼링
+ * 상태(state=3)에 오래 머물렀다 —— 콜드 스타트 3회 평균 10.0초(6.7 / 15.8 / 7.7).
+ * 같은 조건에서 off 는 2.9초(2.5 / 3.1 / 3.2)였고, 그때 광고는 DOM 스킵이
+ * 0.14초 만에 처리했다. 필드가 "없는" 상태가 플레이어를 멈춰 세운다는 뜻이다.
+ */
+export type AdManifestStrategy = 'empty' | 'delete' | 'off';
+
 export interface AdBlockOptions {
-  /**
-   * InnerTube 응답에서 광고 편성 필드를 지울지 여부.
-   *
-   * 끄면 광고가 정상적으로 편성되지만, 재생된 광고는 여전히 스킵된다.
-   * YouTube 가 차단을 탐지해 Premium 업셀로 재생을 막는 경우에 대비한 안전판이다.
-   */
-  pruneManifest?: boolean;
+  /** 광고 편성 필드 처리 방식. 기본 'empty'. */
+  manifestStrategy?: AdManifestStrategy;
 }
 
 export class AdBlockScriptlet implements IScriptlet {
-  private readonly pruneManifest: boolean;
+  private readonly manifestStrategy: AdManifestStrategy;
 
   constructor(options: AdBlockOptions = {}) {
-    this.pruneManifest = options.pruneManifest !== false;
+    this.manifestStrategy = options.manifestStrategy ?? 'empty';
   }
 
   getSource(): string {
@@ -42,7 +52,8 @@ export class AdBlockScriptlet implements IScriptlet {
   if (window.__YTM_ADBLOCK__) { return; }
   window.__YTM_ADBLOCK__ = true;
 
-  var PRUNE_MANIFEST = ${this.pruneManifest};
+  var MANIFEST_STRATEGY = ${JSON.stringify(this.manifestStrategy)};
+  var PRUNE_MANIFEST = MANIFEST_STRATEGY !== 'off';
   var blockedCount = 0;
 
   function report() {
@@ -80,6 +91,20 @@ export class AdBlockScriptlet implements IScriptlet {
     return false;
   }
 
+  /**
+   * "처리됐고 남은 것이 없다"를 뜻하는 값으로 바꾼다.
+   *
+   * 원래 타입을 유지하는 게 핵심이다. 배열이던 자리에 배열이 있어야 플레이어가
+   * 길이 0 으로 읽고 넘어간다. 타입이 바뀌거나 사라지면 그쪽 코드가 기대하던
+   * 모양이 깨져 상태 기계가 멈춘다.
+   */
+  function resolvedEmpty(value) {
+    if (Array.isArray(value)) { return []; }
+    if (typeof value === 'boolean') { return false; }
+    if (value !== null && typeof value === 'object') { return {}; }
+    return null;
+  }
+
   function prunePath(node, tokens, index) {
     if (node === null || typeof node !== 'object') { return; }
     var token = tokens[index];
@@ -87,7 +112,11 @@ export class AdBlockScriptlet implements IScriptlet {
     if (index === tokens.length - 1) {
       if (token === '[-]' || token === '*') { return; }
       if (Object.prototype.hasOwnProperty.call(node, token)) {
-        delete node[token];
+        if (MANIFEST_STRATEGY === 'delete') {
+          delete node[token];
+        } else {
+          node[token] = resolvedEmpty(node[token]);
+        }
         blockedCount++;
       }
       return;

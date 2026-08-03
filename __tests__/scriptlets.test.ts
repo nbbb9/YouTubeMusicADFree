@@ -76,7 +76,7 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
   /** 광고 UI 가 DOM 에 실제로 있는지 (클래스만 남은 상황과 구분하기 위함) */
   let adUiPresent = true;
 
-  const boot = () => {
+  const boot = (options: {manifestStrategy?: 'empty' | 'delete' | 'off'} = {}) => {
     const context = createSandbox({
       document: {
         readyState: 'loading',
@@ -96,11 +96,11 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
         addEventListener: () => {},
       },
     });
-    vm.runInContext(new AdBlockScriptlet().getSource(), context.sandbox);
+    vm.runInContext(new AdBlockScriptlet(options).getSource(), context.sandbox);
     return context;
   };
 
-  it('/youtubei/v1/player 응답에서 광고 필드만 제거하고 재생 정보는 보존한다', () => {
+  it('광고 슬롯을 "빈 값"으로 해소하고 재생 정보는 보존한다', () => {
     const {sandbox} = boot();
 
     const parsed = sandbox.JSON.parse(
@@ -113,9 +113,13 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
       }),
     );
 
-    expect(parsed.adPlacements).toBeUndefined();
-    expect(parsed.playerAds).toBeUndefined();
-    expect(parsed.adSlots).toBeUndefined();
+    /*
+     * 지우지 않고 빈 배열로 둔다. 실기기에서 필드가 아예 없으면 플레이어가
+     * 버퍼링 상태로 오래 멈춰 있었다(A/B: 평균 10.0초 vs 2.9초).
+     */
+    expect(parsed.adPlacements).toEqual([]);
+    expect(parsed.playerAds).toEqual([]);
+    expect(parsed.adSlots).toEqual([]);
     expect(parsed.streamingData.formats[0].itag).toBe(251);
     expect(parsed.videoDetails.title).toBe('Song');
   });
@@ -127,7 +131,7 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
       JSON.stringify({playerResponse: {adPlacements: [1], videoDetails: {ok: true}}}),
     );
 
-    expect(parsed.playerResponse.adPlacements).toBeUndefined();
+    expect(parsed.playerResponse.adPlacements).toEqual([]);
     expect(parsed.playerResponse.videoDetails.ok).toBe(true);
   });
 
@@ -143,9 +147,45 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
       }),
     );
 
-    expect(parsed.entries[0].command.reelWatchEndpoint.adClientParams.isAd).toBeUndefined();
-    expect(parsed.entries[1].command.reelWatchEndpoint.adClientParams.isAd).toBeUndefined();
+    /* 불리언 자리는 타입을 지켜 false 로 둔다. */
+    expect(parsed.entries[0].command.reelWatchEndpoint.adClientParams.isAd).toBe(false);
+    expect(parsed.entries[1].command.reelWatchEndpoint.adClientParams.isAd).toBe(false);
     expect(parsed.entries[0].command.reelWatchEndpoint.videoId).toBe('x');
+  });
+
+  it("strategy 'delete' 는 예전처럼 필드를 통째로 지운다", () => {
+    const {sandbox} = boot({manifestStrategy: 'delete'});
+
+    const parsed = sandbox.JSON.parse(
+      JSON.stringify({adPlacements: [1], videoDetails: {videoId: 'z'}}),
+    );
+
+    expect(parsed.adPlacements).toBeUndefined();
+    expect(parsed.videoDetails.videoId).toBe('z');
+  });
+
+  it("strategy 'off' 는 편성을 그대로 둔다 (DOM 스킵에만 맡긴다)", () => {
+    const {sandbox} = boot({manifestStrategy: 'off'});
+
+    const parsed = sandbox.JSON.parse(
+      JSON.stringify({adPlacements: [{adPlacementRenderer: {}}]}),
+    );
+
+    expect(parsed.adPlacements).toHaveLength(1);
+  });
+
+  it('빈 값으로 바꿔도 원래 타입은 유지한다', () => {
+    const {sandbox} = boot();
+
+    const parsed = sandbox.JSON.parse(
+      JSON.stringify({
+        adPlacements: [1, 2],
+        entries: [{command: {reelWatchEndpoint: {adClientParams: {isAd: true}}}}],
+      }),
+    );
+
+    expect(Array.isArray(parsed.adPlacements)).toBe(true);
+    expect(typeof parsed.entries[0].command.reelWatchEndpoint.adClientParams.isAd).toBe('boolean');
   });
 
   it('광고와 무관한 JSON 은 건드리지 않는다', () => {
@@ -159,7 +199,7 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
 
     sandbox.window.ytInitialPlayerResponse = {adPlacements: [1], videoDetails: {videoId: 'z'}};
 
-    expect(sandbox.window.ytInitialPlayerResponse.adPlacements).toBeUndefined();
+    expect(sandbox.window.ytInitialPlayerResponse.adPlacements).toEqual([]);
     expect(sandbox.window.ytInitialPlayerResponse.videoDetails.videoId).toBe('z');
   });
 
@@ -290,6 +330,8 @@ describe('BridgeScriptlet', () => {
    */
   const bootWithPlayer = (videoId = 'abc123') => {
     const seekCalls: number[] = [];
+    /* 스크립트가 실제로 등록한 리스너. 테스트는 이걸 통해서만 이벤트를 흘린다. */
+    const listeners: Record<string, Array<(event: any) => void>> = {};
     const media: any = {
       duration: 3600,
       currentTime: 0,
@@ -298,9 +340,15 @@ describe('BridgeScriptlet', () => {
       readyState: 4,
       play: () => undefined,
       pause: () => undefined,
-      addEventListener: () => {},
-      removeEventListener: () => {},
+      addEventListener: (type: string, fn: (event: any) => void) => {
+        (listeners[type] ||= []).push(fn);
+      },
+      removeEventListener: (type: string, fn: (event: any) => void) => {
+        listeners[type] = (listeners[type] ?? []).filter(item => item !== fn);
+      },
     };
+    /** 브라우저가 미디어 이벤트를 쏜 것처럼 흘린다. */
+    const fireMedia = (type: string) => (listeners[type] ?? []).forEach(fn => fn({type}));
     const player = {
       className: '',
       getVideoData: () => ({video_id: videoId, title: '', author: ''}),
@@ -342,15 +390,80 @@ describe('BridgeScriptlet', () => {
       parseInt,
     });
     context.sandbox.location.origin = 'https://www.youtube.com';
-    context.sandbox.document.cookie = '';
-    context.sandbox.fetch = () => Promise.resolve({ok: true, status: 200, text: () => Promise.resolve('')});
+    context.sandbox.document.cookie = 'SAPISID=test-sapisid';
+    context.sandbox.ytcfg = {
+      get: (key: string) =>
+        ({
+          INNERTUBE_CONTEXT: {client: {clientName: 'WEB'}},
+          SESSION_INDEX: '0',
+          LOGGED_IN: true,
+        })[key],
+    };
+
+    let playlistPageHtml = '';
+    const requests: Array<{url: string; init: any}> = [];
+    context.sandbox.fetch = (url: string, init: any) => {
+      requests.push({url, init});
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({}),
+        text: () => Promise.resolve(playlistPageHtml),
+      });
+    };
 
     vm.runInContext(new BridgeScriptlet().getSource(), context.sandbox);
 
     /** 감시 틱 한 번. 실제 앱에서는 1초마다 도는 것이다. */
     const tick = () => context.tickers.forEach(fn => fn());
 
-    return {...context, seekCalls, media, player, navLinks, tick};
+    /** 재생목록 곡 목록을 실제 경로(openPlaylist -> 페이지 파싱)로 채운다. */
+    const loadPlaylist = async (playlistId: string, videoIds: string[]) => {
+      playlistPageHtml =
+        '<!DOCTYPE html><script>var ytInitialData = ' +
+        JSON.stringify({
+          contents: {
+            twoColumnWatchNextResults: {
+              playlist: {
+                playlist: {
+                  contents: videoIds.map(id => ({
+                    playlistPanelVideoRenderer: {
+                      videoId: id,
+                      title: {runs: [{text: id}]},
+                    },
+                  })),
+                },
+              },
+            },
+          },
+        }) +
+        ';</script><body></body>';
+
+      context.sandbox.window.__YTM.openPlaylist(playlistId);
+      await new Promise<void>(resolve => setTimeout(resolve, 40));
+    };
+
+    /** InnerTube 로 나간 호출만 추린다. */
+    const innertubeCalls = () =>
+      requests
+        .filter(request => request.url.includes('/youtubei/v1/'))
+        .map(request => ({
+          endpoint: request.url.split('/youtubei/v1/')[1].split('?')[0],
+          target: JSON.parse(request.init.body).videoId,
+        }));
+
+    return {
+      ...context,
+      seekCalls,
+      media,
+      player,
+      navLinks,
+      tick,
+      fireMedia,
+      requests,
+      loadPlaylist,
+      innertubeCalls,
+    };
   };
 
   const LIBRARY_RESPONSE = {
@@ -580,6 +693,142 @@ describe('BridgeScriptlet', () => {
       tick();
 
       expect(seekCalls).toEqual([1200]);
+    });
+  });
+
+  describe('로딩 상태 — 소리가 실제로 날 때까지', () => {
+    const loadingOf = (posted: Array<{type: string; payload: any}>) =>
+      messagesOfType(posted, 'TRACK').map(m => m.payload.isLoading).pop();
+
+    it('재생 중으로 바뀌어도 위치가 안 늘면 아직 로딩이다 (버퍼링)', () => {
+      const {sandbox, posted, media, tick} = bootWithPlayer();
+
+      sandbox.window.__YTM.playTrack('abc123', '');
+      /* 플레이어는 재생 상태로 들어갔지만 소리는 아직 안 난다. */
+      media.paused = false;
+      media.currentTime = 0;
+      tick();
+      tick();
+
+      expect(loadingOf(posted)).toBe(true);
+    });
+
+    it('위치가 실제로 전진하면 로딩을 걷는다', () => {
+      const {sandbox, posted, media, tick} = bootWithPlayer();
+
+      sandbox.window.__YTM.playTrack('abc123', '');
+      media.paused = false;
+      media.currentTime = 0;
+      tick();
+      media.currentTime = 0.3;
+      tick();
+
+      expect(loadingOf(posted)).toBe(false);
+    });
+
+    it('듣는 도중 버퍼링으로 끊기면 다시 로딩으로 돌아간다', () => {
+      const {sandbox, posted, media, tick, fireMedia} = bootWithPlayer();
+
+      sandbox.window.__YTM.playTrack('abc123', '');
+      media.paused = false;
+      media.currentTime = 10;
+      tick();
+      media.currentTime = 11;
+      tick();
+      expect(loadingOf(posted)).toBe(false);
+
+      fireMedia('waiting');
+      expect(loadingOf(posted)).toBe(true);
+    });
+  });
+
+  describe('이전/다음 버튼', () => {
+    it('다음을 누르면 즉시 로딩 상태가 된다', () => {
+      const {sandbox, posted, media, tick} = bootWithPlayer();
+
+      /* 먼저 정상 재생 상태를 만든다. */
+      sandbox.window.__YTM.playTrack('abc123', '');
+      media.paused = false;
+      media.currentTime = 10;
+      tick();
+      media.currentTime = 11;
+      tick();
+      expect(messagesOfType(posted, 'TRACK').map(m => m.payload.isLoading).pop()).toBe(false);
+
+      /* 아직 곡이 바뀌기 전인데도 표시는 곧바로 켜져야 한다. */
+      sandbox.window.__YTM.next();
+      tick();
+
+      expect(messagesOfType(posted, 'TRACK').map(m => m.payload.isLoading).pop()).toBe(true);
+    });
+
+    it('이전도 마찬가지다', () => {
+      const {sandbox, posted, media, tick} = bootWithPlayer();
+
+      sandbox.window.__YTM.playTrack('abc123', '');
+      media.paused = false;
+      media.currentTime = 10;
+      tick();
+      media.currentTime = 11;
+      tick();
+
+      sandbox.window.__YTM.prev();
+      tick();
+
+      expect(messagesOfType(posted, 'TRACK').map(m => m.payload.isLoading).pop()).toBe(true);
+    });
+  });
+
+  describe('다음 곡 미리 받기', () => {
+    it('소리가 나기 시작한 뒤에 다음 곡의 player 응답을 미리 받는다', async () => {
+      const {sandbox, media, tick, loadPlaylist, innertubeCalls} = bootWithPlayer('v1');
+      await loadPlaylist('PLxyz', ['v1', 'v2', 'v3']);
+      sandbox.location.search = '?v=v1&list=PLxyz';
+
+      /* 아직 소리가 안 난다 → 지금 곡을 늦출 수 있으므로 아무것도 안 한다. */
+      tick();
+      /* 요청은 인증 헤더 계산을 거쳐 비동기로 나간다. 기다린 뒤에 봐야 의미가 있다. */
+      await new Promise<void>(resolve => setTimeout(resolve, 40));
+      expect(innertubeCalls()).toEqual([]);
+
+      media.paused = false;
+      media.currentTime = 1;
+      tick();
+      media.currentTime = 2;
+      tick();
+      await new Promise<void>(resolve => setTimeout(resolve, 40));
+
+      expect(innertubeCalls()).toEqual([{endpoint: 'player', target: 'v2'}]);
+    });
+
+    it('같은 곡을 듣는 동안 반복해서 요청하지 않는다', async () => {
+      const {sandbox, media, tick, loadPlaylist, innertubeCalls} = bootWithPlayer('v1');
+      await loadPlaylist('PLxyz', ['v1', 'v2']);
+      sandbox.location.search = '?v=v1&list=PLxyz';
+
+      media.paused = false;
+      for (const time of [1, 2, 3, 4]) {
+        media.currentTime = time;
+        tick();
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, 40));
+
+      expect(innertubeCalls()).toHaveLength(1);
+    });
+
+    it('마지막 곡이면 받을 것이 없다', async () => {
+      const {sandbox, media, tick, loadPlaylist, innertubeCalls} = bootWithPlayer('v2');
+      await loadPlaylist('PLxyz', ['v1', 'v2']);
+      sandbox.location.search = '?v=v2&list=PLxyz';
+
+      media.paused = false;
+      media.currentTime = 1;
+      tick();
+      media.currentTime = 2;
+      tick();
+      await new Promise<void>(resolve => setTimeout(resolve, 40));
+
+      expect(innertubeCalls()).toEqual([]);
     });
   });
 
