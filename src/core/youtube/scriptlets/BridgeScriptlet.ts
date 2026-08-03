@@ -10,7 +10,38 @@ import type {IScriptlet} from './IScriptlet';
  *  - 폴링으로 상태를 "밀어내지" 않는다. 1초 감시 틱은 값이 바뀐 경우에만 메시지를 보낸다.
  *  - 재생 제어는 DOM 버튼이 아니라 movie_player 공식 API 를 우선 사용한다.
  */
+export interface BridgeOptions {
+  /**
+   * 화면 전환에 유튜브 라우터(yt-navigate)를 직접 부를지. 기본 false.
+   *
+   * true 로 두면 SPA 전환이 실제로 동작한다(문서 로드가 세션당 1회로 떨어지는
+   * 것으로 확인). 페이지의 JS 상태도 살아남는다. 그런데 **더 느리다.**
+   *
+   * 한 세션 안에서 /watch 내 곡 전환 5회씩, 앱 시작 변수를 뺀 측정:
+   *
+   *   라우터 ON   17.5 / 5.9 / 18.5 / 0.7 / 10.9 초  (평균 10.7, 문서 로드 1회)
+   *   라우터 OFF   7.7 / 6.6 /  7.4 / 2.6 /  2.3 초  (평균  5.3, 문서 로드 6회)
+   *
+   * 이유는 /watch 문서에 서버가 ytInitialPlayerResponse 를 인라인으로 실어 주기
+   * 때문으로 보인다. 문서를 새로 받으면 플레이어가 그걸 바로 쓰지만, SPA 전환은
+   * player/next 를 네트워크로 따로 받아야 한다. 느린 회선에서 그 왕복이 비싸다.
+   *
+   * 문서를 다시 받으면 페이지의 JS 상태가 날아가지만, 그 피해는 따로 막아 두었다
+   * —— 곡 목록은 페이지의 ytInitialData 에서 다시 읽고, 로딩 표시는 앱이 들고 있다.
+   * 그래서 기본값은 속도를 택한다.
+   *
+   * 회선이 빠른 환경에서는 뒤집힐 수 있다. 그때는 이 값만 true 로 바꾸면 된다.
+   */
+  routerNavigation?: boolean;
+}
+
 export class BridgeScriptlet implements IScriptlet {
+  private readonly routerNavigation: boolean;
+
+  constructor(options: BridgeOptions = {}) {
+    this.routerNavigation = options.routerNavigation ?? false;
+  }
+
   getSource(): string {
     return `
 (function () {
@@ -18,6 +49,9 @@ export class BridgeScriptlet implements IScriptlet {
   window.__YTM_BRIDGE__ = true;
 
   var TICK_MS = 1000;
+
+  /* 화면 전환에 유튜브 라우터를 쓸지. 자세한 근거는 BridgeScriptlet 의 옵션 주석 참고. */
+  var ROUTER_NAVIGATION = ${this.routerNavigation};
 
   function post(type, payload) {
     try {
@@ -1331,6 +1365,45 @@ export class BridgeScriptlet implements IScriptlet {
 
   var missingRootWarned = false;
 
+  /**
+   * 유튜브의 라우터를 직접 부른다.
+   *
+   * 웹앱이 스스로 화면을 바꿀 때 쓰는 이벤트를 그대로 쏜다. 앵커를 만들어
+   * 클릭을 흉내내는 방식이 데스크톱에서 통하지 않기 때문이다 —— 그쪽 핸들러는
+   * href 가 아니라 엘리먼트에 붙은 endpoint 객체(data)를 읽는데, 우리가 만든
+   * 평범한 <a> 에는 그게 없어서 핸들러가 빠지고 브라우저가 링크를 그냥 따라간다.
+   * 그러면 문서를 통째로 다시 받는다.
+   *
+   * @return 이벤트를 쏘았으면 true(먹혔는지는 호출부가 URL 로 확인한다).
+   */
+  function routerNavigate(path, videoId, playlistId) {
+    var root = appRoot();
+    if (!root || typeof CustomEvent !== 'function') { return false; }
+
+    try {
+      var endpoint = {
+        commandMetadata: {
+          webCommandMetadata: {url: path, webPageType: 'WEB_PAGE_TYPE_WATCH', rootVe: 3832}
+        }
+      };
+
+      if (videoId) {
+        endpoint.watchEndpoint = {videoId: videoId, startTimeSeconds: START_AT_SECONDS};
+        if (playlistId) { endpoint.watchEndpoint.playlistId = playlistId; }
+      }
+
+      root.dispatchEvent(new CustomEvent('yt-navigate', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        detail: {endpoint: endpoint}
+      }));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function spaNavigate(path) {
     try {
       var link = document.createElement('a');
@@ -1370,26 +1443,46 @@ export class BridgeScriptlet implements IScriptlet {
    * Premium 미가입 계정은 문서 요청이 /musicpremium 으로 되돌려지기 때문에,
    * 폴백이 오히려 앱을 업셀 페이지에 가둬 버린다. 대신 SPA 이동을 여러 번 시도한다.
    */
-  function navigate(path) {
+  function navigate(path, videoId, playlistId) {
     var before = window.location.pathname + window.location.search;
     if (before === path) { return; }
 
-    var attempts = 0;
+    function moved() { return window.location.pathname + window.location.search !== before; }
 
-    (function attempt() {
-      if (window.location.pathname + window.location.search !== before) { return; }
+    /*
+     * 1순위는 라우터 직접 호출이다. 이게 먹으면 문서를 다시 받지 않으므로
+     * 전환이 빠르고, 페이지의 JS 상태(재생 준비 상태·곡 목록 캐시·광고 차단 수)도
+     * 살아남는다.
+     */
+    if (ROUTER_NAVIGATION && routerNavigate(path, videoId, playlistId)) {
+      window.setTimeout(function () {
+        if (moved()) { log('SPA 라우팅: 라우터 호출로 이동'); return; }
+        anchorNavigate();
+      }, 400);
+      return;
+    }
 
-      if (attempts >= 4) {
-        diag.navFallback = true;
-        log('SPA 라우팅 실패: ' + path);
-        postDiag();
-        return;
-      }
+    anchorNavigate();
 
-      attempts++;
-      spaNavigate(path);
-      window.setTimeout(attempt, 800);
-    })();
+    /* 2순위. 데스크톱에서는 대개 전체 로드로 떨어지지만 아무것도 안 하는 것보단 낫다. */
+    function anchorNavigate() {
+      var attempts = 0;
+
+      (function attempt() {
+        if (moved()) { return; }
+
+        if (attempts >= 4) {
+          diag.navFallback = true;
+          log('SPA 라우팅 실패: ' + path);
+          postDiag();
+          return;
+        }
+
+        attempts++;
+        spaNavigate(path);
+        window.setTimeout(attempt, 800);
+      })();
+    }
   }
 
   /* ================================================================== *
@@ -1701,7 +1794,7 @@ export class BridgeScriptlet implements IScriptlet {
     function goByNavigation() {
       log('재생 시작(이동): ' + path);
       markPhase('이동요청');
-      navigate(path);
+      navigate(path, videoId, playlistId);
 
       /* 이동으로 안 물렸으면 플레이어에 직접 넣어 본다. */
       waitFor(arrived, 2500, function () {
