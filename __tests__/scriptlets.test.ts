@@ -198,6 +198,8 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
 describe('BridgeScriptlet', () => {
   const boot = (pathname = '/feed/playlists', initialData?: unknown) => {
     const pushedUrls: string[] = [];
+    /** spaNavigate 가 만든 <a>. 어디로 가려 했는지 확인하는 유일한 창구다. */
+    const navLinks: Array<{href?: string}> = [];
     const context = createSandbox({
       document: {
         readyState: 'complete',
@@ -206,7 +208,11 @@ describe('BridgeScriptlet', () => {
         getElementById: () => null,
         querySelector: () => null,
         querySelectorAll: () => [],
-        createElement: () => ({style: {}, dispatchEvent: () => {}, parentNode: null}),
+        createElement: () => {
+          const el: any = {style: {}, dispatchEvent: () => {}, parentNode: null};
+          navLinks.push(el);
+          return el;
+        },
         addEventListener: () => {},
       },
       location: {
@@ -275,7 +281,76 @@ describe('BridgeScriptlet', () => {
         ';</script><body></body>';
     };
 
-    return {...context, respondWith, requests, setResponse, setPlaylistPage, pushedUrls};
+    return {...context, respondWith, requests, setResponse, setPlaylistPage, pushedUrls, navLinks};
+  };
+
+  /**
+   * 플레이어와 미디어 엘리먼트가 살아 있는 /watch 상태.
+   * 재생 위치 보정처럼 "실제로 소리가 나는 중"이어야 검증되는 것들에 쓴다.
+   */
+  const bootWithPlayer = (videoId = 'abc123') => {
+    const seekCalls: number[] = [];
+    const media: any = {
+      duration: 3600,
+      currentTime: 0,
+      paused: true,
+      ended: false,
+      readyState: 4,
+      play: () => undefined,
+      pause: () => undefined,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    const player = {
+      className: '',
+      getVideoData: () => ({video_id: videoId, title: '', author: ''}),
+      seekTo: (seconds: number) => seekCalls.push(seconds),
+      playVideo: () => {
+        media.paused = false;
+      },
+      pauseVideo: () => {
+        media.paused = true;
+      },
+      loadVideoById: () => {},
+    };
+
+    const navLinks: Array<{href?: string}> = [];
+    const context = createSandbox({
+      document: {
+        readyState: 'complete',
+        documentElement: {appendChild: () => {}},
+        body: {appendChild: () => {}},
+        getElementById: (id: string) => (id === 'movie_player' ? player : null),
+        querySelector: (selector: string) => (selector === 'video' ? media : null),
+        querySelectorAll: () => [],
+        createElement: () => {
+          const el: any = {style: {}, dispatchEvent: () => {}, parentNode: null};
+          navLinks.push(el);
+          return el;
+        },
+        addEventListener: () => {},
+      },
+      location: {
+        hostname: 'www.youtube.com',
+        pathname: '/watch',
+        search: '',
+        href: 'https://www.youtube.com/watch',
+      },
+      crypto: webCrypto,
+      TextEncoder: globalTextEncoder,
+      Uint8Array,
+      parseInt,
+    });
+    context.sandbox.location.origin = 'https://www.youtube.com';
+    context.sandbox.document.cookie = '';
+    context.sandbox.fetch = () => Promise.resolve({ok: true, status: 200, text: () => Promise.resolve('')});
+
+    vm.runInContext(new BridgeScriptlet().getSource(), context.sandbox);
+
+    /** 감시 틱 한 번. 실제 앱에서는 1초마다 도는 것이다. */
+    const tick = () => context.tickers.forEach(fn => fn());
+
+    return {...context, seekCalls, media, player, navLinks, tick};
   };
 
   const LIBRARY_RESPONSE = {
@@ -444,6 +519,70 @@ describe('BridgeScriptlet', () => {
   });
 
   // 핵심 경로: 화면 이동 없이 InnerTube 를 직접 호출해 보관함을 가져온다.
+  describe('재생 시작 지점', () => {
+    /** 재생을 걸었을 때 SPA 가 가려고 한 주소. */
+    const requestedPath = (navLinks: Array<{href?: string}>) =>
+      navLinks.map(link => link.href).filter(Boolean).pop() ?? '';
+
+    it('곡을 고르면 t=0 을 붙여 언제나 처음부터 튼다', () => {
+      const {sandbox, navLinks} = boot('/watch');
+
+      sandbox.window.__YTM.playTrack('abc123', 'PLxyz');
+
+      const path = requestedPath(navLinks);
+      expect(path).toContain('v=abc123');
+      expect(path).toContain('list=PLxyz');
+      expect(path).toContain('t=0');
+    });
+
+    it('재생목록만 걸 때도 t=0 이 붙는다', async () => {
+      const {sandbox, navLinks, setPlaylistPage} = boot('/watch');
+      setPlaylistPage({});
+
+      sandbox.window.__YTM.playPlaylist('PLxyz');
+      await new Promise<void>(resolve => setTimeout(resolve, 20));
+
+      expect(requestedPath(navLinks)).toContain('t=0');
+    });
+
+    it('이어보기 위치에서 시작하면 처음으로 되돌린다', () => {
+      const {sandbox, seekCalls, media, tick} = bootWithPlayer();
+
+      sandbox.window.__YTM.playTrack('abc123', '');
+      /* 유튜브가 t=0 을 무시하고 저장된 위치에서 열었다. */
+      media.currentTime = 1800;
+      tick();
+
+      expect(seekCalls).toEqual([0]);
+    });
+
+    it('처음부터 흐르고 있으면 건드리지 않는다', () => {
+      const {sandbox, seekCalls, media, tick} = bootWithPlayer();
+
+      sandbox.window.__YTM.playTrack('abc123', '');
+      media.currentTime = 1;
+      media.paused = false;
+      tick();
+      /* 정상 재생이 이어져 한참 지난 뒤에도 되감지 않아야 한다. */
+      media.currentTime = 600;
+      tick();
+
+      expect(seekCalls).toEqual([]);
+    });
+
+    it('사용자가 직접 옮긴 위치는 되돌리지 않는다', () => {
+      const {sandbox, seekCalls, media, tick} = bootWithPlayer();
+
+      sandbox.window.__YTM.playTrack('abc123', '');
+      /* 곡이 물리기도 전에 사용자가 재생바를 끌어 옮겼다. */
+      sandbox.window.__YTM.seek(1200);
+      media.currentTime = 1200;
+      tick();
+
+      expect(seekCalls).toEqual([1200]);
+    });
+  });
+
   describe('InnerTube 직접 호출', () => {
     it('SAPISIDHASH 를 직접 계산해 보관함을 요청한다 (화면 이동 없이)', async () => {
       const {sandbox, posted, requests, setResponse, pushedUrls} = boot('/watch');

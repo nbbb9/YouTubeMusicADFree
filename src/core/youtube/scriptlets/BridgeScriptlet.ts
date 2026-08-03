@@ -1278,6 +1278,12 @@ export class BridgeScriptlet implements IScriptlet {
   }
 
   function seek(seconds) {
+    /*
+     * 사용자가 직접 옮긴 위치를 되돌리면 안 된다.
+     * (enforceStartFromBeginning 도 여기를 거치지만, 그쪽은 이미 해제한 뒤에 부른다)
+     */
+    disarmStartGuard();
+
     var player = moviePlayer();
     try {
       if (player && typeof player.seekTo === 'function') { player.seekTo(seconds, true); emitTrack(true); return; }
@@ -1404,13 +1410,78 @@ export class BridgeScriptlet implements IScriptlet {
     return !started;
   }
 
-  function watchPath(videoId, playlistId) {
-    if (videoId) {
-      var path = '/watch?v=' + encodeURIComponent(videoId);
-      if (playlistId) { path += '&list=' + encodeURIComponent(playlistId); }
-      return path;
+  /* ================================================================== *
+   * 재생 시작 지점 — 언제나 처음부터
+   *
+   * 유튜브는 로그인 계정의 시청 위치를 기억했다가 그 지점부터 이어 튼다.
+   * 이 앱에서는 두 가지로 손해다.
+   *   - 한 시간짜리 영상의 중간으로 들어가면 그 구간의 세그먼트를 따로 받아야
+   *     해서 시작이 눈에 띄게 늦다.
+   *   - 재생목록에서 곡을 고르는 행위는 "처음부터 듣겠다"는 뜻이다.
+   *
+   * 막는 방법을 세 겹으로 둔다. 앞의 둘은 요청 단계에서 끝내고, 마지막은
+   * 그 둘이 무시됐을 때만 도는 보정이다. 유튜브가 t 파라미터를 언제 존중하는지
+   * 보장이 없어서 관측된 결과로 되돌리는 쪽을 남겨 둔다.
+   * ================================================================== */
+
+  var START_AT_SECONDS = 0;
+
+  /** 이어보기로 튄 것으로 볼 최소 위치(초). 버퍼링 오차와 구분한다. */
+  var RESUME_TOLERANCE_SEC = 3;
+
+  /** 보정을 지켜보는 시간. 이 안에 안 걸리면 정상 시작으로 본다. */
+  var START_GUARD_MS = 15000;
+
+  /* { videoId: string, until: number } | null */
+  var startGuard = null;
+
+  function armStartGuard(videoId) {
+    startGuard = { videoId: videoId || '', until: Date.now() + START_GUARD_MS };
+  }
+
+  function disarmStartGuard() { startGuard = null; }
+
+  /**
+   * 세 번째 겹: 저장된 위치에서 시작됐으면 처음으로 되돌린다.
+   *
+   * 곡을 고른 직후의 짧은 창 안에서만, 노린 곡에 대해서만, 한 번만 동작한다.
+   * 정상적으로 0 부터 시작한 것을 확인하면 그 자리에서 감시를 끝내므로
+   * 듣는 도중에 되감기는 일이 없다. 사용자가 직접 재생바를 옮기면(seek)
+   * 그 즉시 감시를 해제한다 —— 사용자의 의도가 언제나 우선이다.
+   */
+  function enforceStartFromBeginning() {
+    if (!startGuard) { return; }
+
+    if (Date.now() > startGuard.until) { disarmStartGuard(); return; }
+    if (startGuard.videoId && currentVideoId() !== startGuard.videoId) { return; }
+
+    var media = mediaEl();
+    if (!media || !isFinite(media.duration) || media.duration <= 0) { return; }
+
+    if (media.currentTime > RESUME_TOLERANCE_SEC) {
+      log('이어보기 위치에서 시작됨 -> 처음으로: ' + Math.floor(media.currentTime) + 's');
+      disarmStartGuard();
+      seek(START_AT_SECONDS);
+      return;
     }
-    return playlistId ? '/watch?list=' + encodeURIComponent(playlistId) : '/watch';
+
+    /* 처음부터 실제로 흐르기 시작했다면 더 볼 것이 없다. */
+    if (!media.paused) { disarmStartGuard(); }
+  }
+
+  /**
+   * 첫 번째 겹: 주소에 시작 지점을 못박는다.
+   * t 는 유튜브가 문서 단계에서 읽으므로 플레이어가 뜨기 전에 이미 반영된다.
+   */
+  function watchPath(videoId, playlistId) {
+    var path = videoId
+      ? '/watch?v=' + encodeURIComponent(videoId)
+      : (playlistId ? '/watch?list=' + encodeURIComponent(playlistId) : '/watch');
+
+    if (!videoId && !playlistId) { return path; }
+    if (videoId && playlistId) { path += '&list=' + encodeURIComponent(playlistId); }
+
+    return path + '&t=' + START_AT_SECONDS;
   }
 
   /** 영상이 실제로 물렸는지. 길이를 알게 됐다면 소스가 붙은 것이다. */
@@ -1457,6 +1528,7 @@ export class BridgeScriptlet implements IScriptlet {
     function arrived() { return watchArrived(videoId, before); }
 
     beginPreparing(videoId);
+    armStartGuard(videoId);
     navigate(path);
 
     /* 1차: SPA 라우팅으로 곡이 물렸는가 */
@@ -1470,7 +1542,8 @@ export class BridgeScriptlet implements IScriptlet {
       if (videoId && player && typeof player.loadVideoById === 'function') {
         log('SPA 로 곡이 안 물림 -> loadVideoById 로 직접 재생: ' + videoId);
         try {
-          player.loadVideoById(videoId);
+          /* 두 번째 겹. 문자열 대신 객체로 넘겨야 startSeconds 가 먹는다. */
+          player.loadVideoById({ videoId: videoId, startSeconds: START_AT_SECONDS });
           requestPlayback();
         } catch (e) {}
       }
@@ -1546,7 +1619,10 @@ export class BridgeScriptlet implements IScriptlet {
      * 1초는 사용자가 가장 예민하게 느끼는 구간이다.
      */
     var type = event && event.type;
-    if (userWantsPlayback && (type === 'loadedmetadata' || type === 'canplay')) { play(); }
+    if (type === 'loadedmetadata' || type === 'canplay') {
+      enforceStartFromBeginning();
+      if (userWantsPlayback) { play(); }
+    }
 
     /* 재생이 왜 끊겼는지 추적할 수 있도록 정지 순간의 상태를 남긴다. */
     if (event && event.type === 'pause' && boundMedia) {
@@ -1594,6 +1670,7 @@ export class BridgeScriptlet implements IScriptlet {
       postDiag();
       bindMedia();
       if (window.__YTM_SKIP_AD__) { window.__YTM_SKIP_AD__(); }
+      enforceStartFromBeginning();
       enforcePlayback();
       emitTrack(false);
       emitProfile();
