@@ -135,6 +135,9 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
+    // 잠금화면·알림의 미디어 컨트롤(MediaSessionCompat + MediaStyle 알림)
+    implementation("androidx.media:media:1.7.0")
+
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
     } else {
