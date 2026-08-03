@@ -17,20 +17,38 @@ const TABS: ReadonlyArray<{key: AppTab; label: string}> = [
 
 export const TabBar = ({current, bottomInset, onSelect}: TabBarProps) => (
   <View
-    className="absolute bottom-0 w-full flex-row justify-around items-center pt-4 bg-surface border-t border-border"
-    style={{paddingBottom: bottomInset + 16}}>
-    {TABS.map(({key, label}) => (
-      <TouchableOpacity
-        key={key}
-        onPress={() => onSelect(key)}
-        accessibilityRole="tab"
-        accessibilityState={{selected: current === key}}
-        accessibilityLabel={label}
-        className="px-6 py-1">
-        <Text className={current === key ? 'text-content font-bold' : 'text-contentSubtle'}>
-          {label}
-        </Text>
-      </TouchableOpacity>
-    ))}
+    className="absolute bottom-0 w-full flex-row justify-around items-start pt-3 bg-canvas border-t border-border"
+    style={{paddingBottom: bottomInset + 14}}>
+    {TABS.map(({key, label}) => {
+      const isActive = current === key;
+
+      return (
+        <TouchableOpacity
+          key={key}
+          onPress={() => onSelect(key)}
+          activeOpacity={0.7}
+          accessibilityRole="tab"
+          accessibilityState={{selected: isActive}}
+          accessibilityLabel={label}
+          className="items-center px-8 pt-1">
+          <Text
+            className={
+              isActive
+                ? 'text-content text-[15px] font-bold'
+                : 'text-contentSubtle text-[15px] font-medium'
+            }>
+            {label}
+          </Text>
+
+          {/*
+            선택된 탭 아래에만 점을 찍는다. 자리는 항상 차지하게 두어
+            탭을 옮길 때 글자가 위아래로 흔들리지 않는다.
+          */}
+          <View
+            className={`w-1 h-1 rounded-full mt-1.5 ${isActive ? 'bg-brand' : 'bg-transparent'}`}
+          />
+        </TouchableOpacity>
+      );
+    })}
   </View>
 );

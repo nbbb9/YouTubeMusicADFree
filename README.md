@@ -203,18 +203,33 @@ keyPassword=위에서_정한_비밀번호
 
 ### WebStorm 에서 버튼 하나로 빌드하기
 
-실행 구성 두 개가 `.idea/runConfigurations/` 에 들어 있다.
-WebStorm 을 다시 열면 우측 상단 실행 구성 목록에 자동으로 뜬다.
+실행 구성이 `.idea/runConfigurations/` 에 들어 있다(저장소에 함께 커밋된다).
+WebStorm 을 다시 열면 우측 상단 실행 구성 목록에 **APK** / **버전** 두 폴더로 뜬다.
+
+**APK**
 
 | 구성 | 하는 일 |
 |---|---|
-| **APK 빌드** | 릴리스 APK 생성 → 버전·서명 출력 → **바탕화면으로 복사** |
+| **APK 빌드** | 지금 버전 그대로 릴리스 APK 생성 → 버전·서명 출력 → **바탕화면으로 복사** |
+| **APK 빌드 (버전 ↑)** | 빌드 번호를 1 올린 뒤 위와 동일 —— **남에게 줄 때는 이것** |
 | **APK 폰에 설치** | USB 로 연결된 폰에 설치 |
+
+**버전** (자세한 내용은 아래 "새 버전을 줄 때")
+
+| 구성 | 1.2.0.0 → |
+|---|---|
+| **버전 확인** | (바꾸지 않고 출력만) |
+| **버전 ↑ 빌드** | 1.2.0.**1** |
+| **버전 ↑ 패치** | 1.2.**1**.0 |
+| **버전 ↑ 마이너** | 1.**3**.0.0 |
+| **버전 ↑ 메이저** | **2**.0.0.0 |
 
 목록에 안 보이면 **File → Reload All from Disk** 를 한 번 누르면 된다.
 
 직접 만들고 싶다면: 실행 구성 드롭다운 → **Edit Configurations…** → `+` → **npm**
-→ package.json 은 프로젝트 것, Command 는 `run`, Scripts 는 `apk` 를 고르면 된다.
+→ package.json 은 프로젝트 것, Command 는 `run`, Scripts 에서 원하는 스크립트를 고른다.
+같은 창의 **Store as project file** 을 켜야 `.idea/runConfigurations/` 에 파일로 남아
+저장소에 커밋된다.
 
 터미널에서는 이렇게 한다.
 
@@ -227,11 +242,11 @@ npm run apk
 ```
 파일    .../app-release.apk
 크기    30.9 MB
-버전    1.0 (versionCode 1)
+버전    1.2.0.0 (versionCode 1020000)
 서명    CN=내가_넣은_이름, ...
 
-복사됨  /Users/<이름>/Desktop/APK/YTADFree/YTADFree-v1.0.apk
-        30.9 MB · versionCode 1
+복사됨  /Users/<이름>/Desktop/APK/YTADFree/YTADFree-v1.2.0.0.apk
+        30.9 MB · versionCode 1020000
 ```
 
 **서명 줄이 `CN=Android Debug` 면 아직 debug 키다.** `keystore.properties` 를 확인하고
@@ -267,7 +282,7 @@ adb uninstall com.ytmusicadfree
 
 ### 파일 건네주기
 
-바탕화면 `APK/YTADFree/YTADFree-v1.0.apk` 를 그대로 보내면 된다.
+바탕화면 `APK/YTADFree/YTADFree-v1.2.0.0.apk` 를 그대로 보내면 된다.
 
 | 방법 | 비고 |
 |---|---|
@@ -285,12 +300,68 @@ adb uninstall com.ytmusicadfree
 
 ### 새 버전을 줄 때
 
-`android/app/build.gradle` 에서 **둘 다** 고친다.
+버전은 **4 단계**다.
 
-```gradle
-versionCode 2        // 정수. 반드시 증가. 안 올리면 폰이 업데이트를 거부한다
-versionName "1.1"    // 사람이 보는 문자열
 ```
+1 . 2 . 0 . 0
+│   │   │   └── build   같은 기능을 다시 내보낼 때
+│   │   └────── patch   버그 수정
+│   └────────── minor   기능 추가
+└────────────── major   크게 갈아엎었을 때
+```
+
+단일 출처는 저장소 루트의 **`version.json`** 하나다.
+`android/app/build.gradle` 이 빌드할 때 그 값을 읽어 가므로 gradle 은 손댈 필요가 없다.
+
+```bash
+npm run version
+```
+
+| 명령 | 1.2.0.0 → |
+|---|---|
+| `npm run version` | (바꾸지 않고 출력만) |
+| `npm run version:build` | 1.2.0.**1** |
+| `npm run version:patch` | 1.2.**1**.0 |
+| `npm run version:minor` | 1.**3**.0.0 |
+| `npm run version:major` | **2**.0.0.0 |
+
+**윗자리를 올리면 아랫자리는 0 으로 돌아간다.** 원하는 값으로 바로 가려면:
+
+```bash
+npm run version:set 1.5.0.0
+```
+
+커밋과 태그(`v1.2.0.1`)까지 함께 만들려면 뒤에 `--git` 을 붙인다.
+`version.json` 만 담아 커밋하므로 작업 중인 다른 변경이 딸려 들어가지 않는다.
+
+```bash
+npm run version:build -- --git
+```
+
+올린 뒤 빌드하면 APK 파일명까지 따라온다. 둘을 한 번에 하려면 `npm run apk:next`.
+
+```
+버전    1.2.0.1 (versionCode 1020001)
+→ ~/Desktop/APK/YTADFree/YTADFree-v1.2.0.1.apk
+```
+
+**versionCode 는 자동으로 계산된다.** 안드로이드가 "이게 더 새 버전인가"를 판단하는
+정수인데, 손으로 관리하면 반드시 올리는 걸 잊는다 —— 잊으면 받는 사람 폰이
+설치를 거부한다. 네 자리를 그대로 눌러 담는다.
+
+| version | versionCode |
+|---|---|
+| 1.2.0.0 | 1020000 |
+| 1.2.0.1 | 1020001 |
+| 1.2.1.0 | 1020100 |
+| 2.0.0.0 | 2000000 |
+
+minor·patch·build 는 99 까지만 담기며(major 는 2100 까지), 넘으면 빌드가
+그 자리에서 멈춘다. 규칙의 원본은 `scripts/lib/version.js` 에 있다.
+
+> `package.json` 에는 `version` 필드를 두지 않았다. npm 의 `version` 은 3 단계
+> semver 만 허용해 `1.2.0.0` 을 담을 수 없고, 억지로 `1.2.0` 을 적어 두면 어느 쪽이
+> 진짜 버전인지 매번 헷갈린다. 이 저장소는 `private` 라 없어도 된다.
 
 같은 키로 서명했다면 받는 사람은 그냥 새 APK 를 눌러 덮어쓰면 된다.
 데이터(로그인 상태)도 유지된다.

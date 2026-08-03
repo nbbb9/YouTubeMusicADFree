@@ -1,0 +1,15 @@
+<component name="ProjectRunConfigurationManager">
+  <!--
+    지금 버전과 versionCode 를 출력한다. 아무것도 바꾸지 않는다.
+  -->
+  <configuration default="false" name="버전 확인" type="js.build_tools.npm" nameIsGenerated="false" folderName="버전">
+    <package-json value="$PROJECT_DIR$/package.json" />
+    <command value="run" />
+    <scripts>
+      <script value="version" />
+    </scripts>
+    <node-interpreter value="project" />
+    <envs />
+    <method v="2" />
+  </configuration>
+</component>

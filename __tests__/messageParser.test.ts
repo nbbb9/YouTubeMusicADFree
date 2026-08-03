@@ -22,6 +22,7 @@ describe('parseWebMessage', () => {
           isPlaying: 'true', // 문자열 'true' 에 속으면 안 된다
           position: 'x',
           duration: 100,
+          isLoading: 1, // 숫자 1 도 true 로 새면 안 된다
         },
       }),
     );
@@ -36,6 +37,7 @@ describe('parseWebMessage', () => {
         isPlaying: false,
         position: 0,
         duration: 100,
+        isLoading: false,
       },
     });
   });

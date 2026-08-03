@@ -4,9 +4,15 @@ import React from 'react';
 import {StatusBar} from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 
-import {useTheme} from '@/design';
+import {applySavedTheme, useTheme} from '@/design';
 
 import {AppShell} from './AppShell';
+
+/*
+ * 저장된 테마를 첫 렌더 "전에" 적용한다.
+ * 렌더 안에서 하면 라이트로 한 번 그려진 뒤 어두워지는 깜빡임이 생긴다.
+ */
+applySavedTheme();
 
 /**
  * 앱 진입점. 전역 프로바이더만 얹고 나머지는 AppShell 이 맡는다.

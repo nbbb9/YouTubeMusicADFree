@@ -4,6 +4,7 @@ export {
   HEADLESS_VIEWPORT,
   LIBRARY_TIMEOUT_MS,
   PLAYBACK_NUDGE_MS,
+  PLAYBACK_START_GRACE_MS,
 } from './defaults';
 export {
   GOOGLE_SIGN_IN_URL,
