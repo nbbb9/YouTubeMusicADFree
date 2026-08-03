@@ -19,7 +19,7 @@ interface PlayerScreenProps {
 export const PlayerScreen = ({track, onToggle, onNext, onPrev}: PlayerScreenProps) => (
   <View className="flex-1 items-center justify-center px-7">
     <View className="mb-12">
-      <AlbumArt uri={track.coverUrl} />
+      <AlbumArt uri={track.coverUrl} isLoading={track.isLoading} />
     </View>
 
     {/*
@@ -30,8 +30,18 @@ export const PlayerScreen = ({track, onToggle, onNext, onPrev}: PlayerScreenProp
       {track.title || EMPTY_TRACK.title}
     </MarqueeText>
 
-    <Text className="text-contentMuted text-[15px] text-center mt-2 mb-10" numberOfLines={1}>
-      {track.artist}
+    {/*
+      준비 중에는 아티스트 대신 진행 상황을 말해 준다. 아티스트 이름은 어차피
+      곡 정보가 도착해야 나오는데, 사용자가 궁금한 건 그 시점에 이름이 아니다.
+    */}
+    <Text
+      className={
+        track.isLoading
+          ? 'text-brand text-[15px] text-center mt-2 mb-10 font-medium'
+          : 'text-contentMuted text-[15px] text-center mt-2 mb-10'
+      }
+      numberOfLines={1}>
+      {track.isLoading ? '재생 준비 중…' : track.artist}
     </Text>
 
     <View className="w-full mb-12">

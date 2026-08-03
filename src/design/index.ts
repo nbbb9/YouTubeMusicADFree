@@ -1,3 +1,4 @@
+export {BlurBackdrop} from './components/BlurBackdrop';
 export {CircleButton} from './components/CircleButton';
 export {MarqueeText} from './components/MarqueeText';
 export {PillButton} from './components/PillButton';

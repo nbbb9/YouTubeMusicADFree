@@ -5,6 +5,7 @@ import {
   EMPTY_TRACK,
   LIBRARY_TIMEOUT_MS,
   PLAYBACK_NUDGE_MS,
+  PLAYBACK_START_GRACE_MS,
   YT_ORIGIN,
 } from '@/config';
 import type {
@@ -73,6 +74,7 @@ export interface YoutubeSession {
 export function useYoutubeSession(): YoutubeSession {
   const controllerRef = useRef<YoutubeController | null>(null);
   const libraryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startGraceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /* 웹뷰 콜백은 렌더 사이클 밖에서 오므로 최신 값을 ref 로 따로 들고 있는다. */
   const signInVisibleRef = useRef(false);
@@ -93,6 +95,32 @@ export function useYoutubeSession(): YoutubeSession {
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
   const [playlistTracks, setPlaylistTracks] = useState<PlaylistTracksPayload | null>(null);
   const [isPlaylistLoading, setPlaylistLoading] = useState(false);
+
+  /*
+   * 재생을 누른 직후의 공백을 메우는 화면 쪽 표시.
+   *
+   * 실제 준비 상태는 웹뷰(track.isLoading)가 알지만 그건 1초 감시 틱을 타고
+   * 오므로, 누른 순간부터 그때까지 화면이 조용해진다. 스스로 시한이 있어
+   * 웹뷰가 침묵해도 표시가 남지 않는다.
+   */
+  const [isStarting, setStarting] = useState(false);
+
+  const beginStartGrace = useCallback(() => {
+    setStarting(true);
+    if (startGraceTimer.current) {
+      clearTimeout(startGraceTimer.current);
+    }
+    startGraceTimer.current = setTimeout(() => setStarting(false), PLAYBACK_START_GRACE_MS);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (startGraceTimer.current) {
+        clearTimeout(startGraceTimer.current);
+      }
+    },
+    [],
+  );
 
   const clearLibraryTimer = useCallback(() => {
     if (libraryTimer.current) {
@@ -289,25 +317,27 @@ export function useYoutubeSession(): YoutubeSession {
       },
       playPlaylist: playlistId => {
         wantsPlaybackRef.current = true;
+        beginStartGrace();
         controllerRef.current?.playPlaylist(playlistId);
       },
       openPlaylist,
       playTrack: (videoId, playlistId) => {
         wantsPlaybackRef.current = true;
+        beginStartGrace();
         controllerRef.current?.playTrack(videoId, playlistId);
       },
       refreshLibrary,
       openSignIn,
       closeSignIn,
     }),
-    [openPlaylist, refreshLibrary, openSignIn, closeSignIn],
+    [beginStartGrace, openPlaylist, refreshLibrary, openSignIn, closeSignIn],
   );
 
   actionsRef.current = actions;
 
   const state = useMemo<YoutubeSessionState>(
     () => ({
-      track,
+      track: isStarting && !track.isLoading ? {...track, isLoading: true} : track,
       profile,
       playlists,
       isLibraryLoading,
@@ -319,6 +349,7 @@ export function useYoutubeSession(): YoutubeSession {
     }),
     [
       track,
+      isStarting,
       profile,
       playlists,
       isLibraryLoading,

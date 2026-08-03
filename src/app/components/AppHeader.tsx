@@ -7,10 +7,18 @@ import type {UserProfile} from '@/types';
 interface AppHeaderProps {
   profile: UserProfile;
   adsBlocked: number;
+  /** 계정 정보 팝업을 연다(로그인 상태에서만 쓰인다). */
+  onProfilePress(): void;
+  /** 로그아웃 상태에서 곧바로 구글 로그인으로 간다. */
   onSignInPress(): void;
 }
 
-export const AppHeader = ({profile, adsBlocked, onSignInPress}: AppHeaderProps) => {
+export const AppHeader = ({
+  profile,
+  adsBlocked,
+  onProfilePress,
+  onSignInPress,
+}: AppHeaderProps) => {
   const {colors, isDark, toggle} = useTheme();
 
   /*
@@ -19,36 +27,55 @@ export const AppHeader = ({profile, adsBlocked, onSignInPress}: AppHeaderProps) 
    */
   const label = profile.isLoggedIn ? profile.name || '로그인됨' : '로그인이 필요합니다';
 
-  return (
-    <View className="flex-row items-center px-5 pt-1 pb-5">
-      <View className="flex-row items-center flex-1 mr-3">
-        {profile.isLoggedIn ? (
-          /*
-           * 사진이 아직 안 왔을 때도 같은 크기의 자리를 잡아 둔다.
-           * 그래야 사진이 도착하는 순간 옆의 이름이 밀리지 않는다.
-           */
-          <View className="w-9 h-9 rounded-full mr-3 bg-surfaceRaised overflow-hidden">
-            {profile.avatarUrl ? (
-              <Image
-                source={{uri: profile.avatarUrl}}
-                className="w-9 h-9"
-                accessibilityIgnoresInvertColors
-              />
-            ) : null}
-          </View>
-        ) : null}
-
-        <View className="flex-1">
-          <Text className="text-content text-lg font-bold tracking-tight" numberOfLines={1}>
-            {label}
-          </Text>
-          {adsBlocked > 0 ? (
-            <Text className="text-success text-xs mt-0.5 font-medium">
-              광고 {adsBlocked}건 차단됨
-            </Text>
+  const identity = (
+    <>
+      {profile.isLoggedIn ? (
+        /*
+         * 사진이 아직 안 왔을 때도 같은 크기의 자리를 잡아 둔다.
+         * 그래야 사진이 도착하는 순간 옆의 이름이 밀리지 않는다.
+         */
+        <View className="w-9 h-9 rounded-full mr-3 bg-surfaceRaised overflow-hidden">
+          {profile.avatarUrl ? (
+            <Image
+              source={{uri: profile.avatarUrl}}
+              className="w-9 h-9"
+              accessibilityIgnoresInvertColors
+            />
           ) : null}
         </View>
+      ) : null}
+
+      <View className="flex-1">
+        <Text className="text-content text-lg font-bold tracking-tight" numberOfLines={1}>
+          {label}
+        </Text>
+        {adsBlocked > 0 ? (
+          <Text className="text-success text-xs mt-0.5 font-medium">
+            광고 {adsBlocked}건 차단됨
+          </Text>
+        ) : null}
       </View>
+    </>
+  );
+
+  return (
+    <View className="flex-row items-center px-5 pt-1 pb-5">
+      {/*
+        로그인 상태에서만 누를 수 있게 한다. 로그아웃 상태에는 보여 줄 계정 정보가
+        없으므로 오른쪽 '로그인' 버튼이 할 일을 대신 가져가면 안 된다.
+      */}
+      {profile.isLoggedIn ? (
+        <TouchableOpacity
+          onPress={onProfilePress}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="계정 정보"
+          className="flex-row items-center flex-1 mr-3">
+          {identity}
+        </TouchableOpacity>
+      ) : (
+        <View className="flex-row items-center flex-1 mr-3">{identity}</View>
+      )}
 
       <TouchableOpacity
         onPress={toggle}
@@ -56,7 +83,7 @@ export const AppHeader = ({profile, adsBlocked, onSignInPress}: AppHeaderProps) 
         accessibilityRole="button"
         accessibilityLabel={isDark ? '라이트 모드로 전환' : '다크 모드로 전환'}
         hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
-        className="w-10 h-10 mr-2 rounded-full bg-surface items-center justify-center">
+        className="w-10 h-10 rounded-full bg-surface items-center justify-center">
         <ThemeIcon
           isDark={isDark}
           color={colors.contentMuted}
@@ -65,7 +92,12 @@ export const AppHeader = ({profile, adsBlocked, onSignInPress}: AppHeaderProps) 
         />
       </TouchableOpacity>
 
-      <PillButton label={profile.isLoggedIn ? '계정 전환' : '로그인'} onPress={onSignInPress} />
+      {/* 로그인한 뒤에는 '계정 전환'이 계정 정보 팝업 안으로 들어간다. */}
+      {profile.isLoggedIn ? null : (
+        <View className="ml-2">
+          <PillButton label="로그인" onPress={onSignInPress} />
+        </View>
+      )}
     </View>
   );
 };
