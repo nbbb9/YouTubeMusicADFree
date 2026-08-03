@@ -58,7 +58,9 @@ export const LibraryScreen = ({
       keyExtractor={item => item.id}
       renderItem={renderItem}
       ListHeaderComponent={
-        <Text className="text-content text-3xl font-bold mb-5">내 보관함</Text>
+        <Text className="text-content text-[32px] font-extrabold tracking-tight mb-6">
+          내 보관함
+        </Text>
       }
       ListEmptyComponent={renderEmpty}
       ListFooterComponent={renderFooter}

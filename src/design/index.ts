@@ -1,6 +1,11 @@
+export {BlurBackdrop} from './components/BlurBackdrop';
 export {CircleButton} from './components/CircleButton';
+export {MarqueeText} from './components/MarqueeText';
 export {PillButton} from './components/PillButton';
+export {ThemeIcon} from './components/ThemeIcon';
 export {useTheme} from './useTheme';
 export type {Theme} from './useTheme';
 export {dark, light, radius, spacing} from './tokens';
+export {applySavedTheme, readSavedTheme, saveTheme} from './themeStorage';
+export type {ThemePreference} from './themeStorage';
 export type {ColorPalette} from './tokens';

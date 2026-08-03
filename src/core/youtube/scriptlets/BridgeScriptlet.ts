@@ -63,13 +63,55 @@ export class BridgeScriptlet implements IScriptlet {
     return String(url).replace(/=w\\d+-h\\d+/, '=w544-h544');
   }
 
-  function bestThumbnail(thumbnails) {
+  /**
+   * 이미지 후보 중 하나를 고른다.
+   *
+   * minWidth 를 주면 그 폭 이상인 것 중 "가장 작은" 것을 고른다. 목록의 작은
+   * 썸네일까지 1280px 원본을 받으면 스크롤이 버벅이고 메모리만 먹기 때문이다.
+   * 조건에 맞는 게 없으면(또는 minWidth 가 0 이면) 제일 큰 것을 쓴다.
+   */
+  function bestThumbnail(thumbnails, minWidth) {
     if (!thumbnails || !thumbnails.length) { return ''; }
-    var best = thumbnails[0];
-    for (var i = 1; i < thumbnails.length; i++) {
-      if ((thumbnails[i].width || 0) > (best.width || 0)) { best = thumbnails[i]; }
+
+    var largest = thumbnails[0];
+    var fit = null;
+
+    for (var i = 0; i < thumbnails.length; i++) {
+      var candidate = thumbnails[i];
+      var width = candidate.width || 0;
+
+      if (width > (largest.width || 0)) { largest = candidate; }
+
+      if (minWidth && width >= minWidth && (!fit || width < (fit.width || 0))) {
+        fit = candidate;
+      }
     }
-    return upscale(best.url || '');
+
+    return upscale((fit || largest).url || '');
+  }
+
+  /* 목록 행의 썸네일은 화면에서 64pt 남짓이다. 원본(1280px)까지 받을 이유가 없다. */
+  var ROW_THUMBNAIL_WIDTH = 320;
+
+  /**
+   * 이미지 배열이 들어 있는 노드인지 본다.
+   *
+   * 유튜브는 두 가지 형식을 섞어 쓴다. 옛 renderer 는 thumbnails, 새 ViewModel
+   * 계열(lockupViewModel 등)은 sources 다. 후자를 몰라서 보관함 썸네일이
+   * 통째로 비어 있었다.
+   *
+   * url 이 실제로 들어 있는 배열만 받아들인다 —— 아이콘의 sources 는
+   * url 없이 clientResource 만 들고 있고, thumbnails 는 한 겹 더 감싸인
+   * 경우가 있어서 이름만 보고 집으면 빈 값이 나온다.
+   */
+  function imageList(node) {
+    if (node.thumbnails && node.thumbnails.length && typeof node.thumbnails[0].url === 'string') {
+      return node.thumbnails;
+    }
+    if (node.sources && node.sources.length && typeof node.sources[0].url === 'string') {
+      return node.sources;
+    }
+    return null;
   }
 
   function cleanArtist(name) {
@@ -114,19 +156,15 @@ export class BridgeScriptlet implements IScriptlet {
    * 보관함(재생목록) 추출 - InnerTube browse 응답 기준
    * ================================================================== */
 
-  function deepFindThumbnail(node, depth) {
+  function deepFindThumbnail(node, depth, minWidth) {
     if (!node || typeof node !== 'object' || depth > 10) { return ''; }
-    /*
-     * url 이 실제로 들어 있는 배열만 받아들인다.
-     * 유튜브는 thumbnails 를 한 겹 더 감싸 두기도 해서(thumbnails[0].thumbnails[0].url),
-     * 이름만 보고 집으면 빈 값이 나온다.
-     */
-    if (node.thumbnails && node.thumbnails.length && typeof node.thumbnails[0].url === 'string') {
-      return bestThumbnail(node.thumbnails);
-    }
+
+    var images = imageList(node);
+    if (images) { return bestThumbnail(images, minWidth); }
+
     var keys = Object.keys(node);
     for (var i = 0; i < keys.length; i++) {
-      var found = deepFindThumbnail(node[keys[i]], depth + 1);
+      var found = deepFindThumbnail(node[keys[i]], depth + 1, minWidth);
       if (found) { return found; }
     }
     return '';
@@ -207,6 +245,7 @@ export class BridgeScriptlet implements IScriptlet {
       thumbnailUrl: deepFindThumbnail(
         renderer.thumbnailRenderer || renderer.thumbnail || renderer.contentImage || renderer,
         0,
+        ROW_THUMBNAIL_WIDTH,
       )
     };
   }
@@ -601,7 +640,7 @@ export class BridgeScriptlet implements IScriptlet {
       duration:
         runsToText(renderer.lengthText) ||
         (renderer.lengthSeconds ? '' : ''),
-      thumbnailUrl: deepFindThumbnail(renderer.thumbnail, 0)
+      thumbnailUrl: deepFindThumbnail(renderer.thumbnail, 0, ROW_THUMBNAIL_WIDTH)
     };
   }
 
@@ -626,7 +665,7 @@ export class BridgeScriptlet implements IScriptlet {
       /* 두 번째 열은 "아티스트 · 앨범 · 재생시간" 이 섞여 오기도 한다. 그대로 보여 준다. */
       artist: flexColumnText(renderer, 1),
       duration: fixedColumnText(renderer, 0),
-      thumbnailUrl: deepFindThumbnail(renderer.thumbnail, 0)
+      thumbnailUrl: deepFindThumbnail(renderer.thumbnail, 0, ROW_THUMBNAIL_WIDTH)
     };
   }
 
@@ -647,7 +686,7 @@ export class BridgeScriptlet implements IScriptlet {
       title: title,
       artist: runsToText(renderer.longBylineText) || runsToText(renderer.shortBylineText),
       duration: runsToText(renderer.lengthText),
-      thumbnailUrl: deepFindThumbnail(renderer.thumbnail, 0)
+      thumbnailUrl: deepFindThumbnail(renderer.thumbnail, 0, ROW_THUMBNAIL_WIDTH)
     };
   }
 
@@ -1113,7 +1152,8 @@ export class BridgeScriptlet implements IScriptlet {
       coverUrl: cover,
       isPlaying: !!(media && !media.paused && !media.ended && media.readyState > 2),
       position: media ? Math.floor(media.currentTime || 0) : 0,
-      duration: duration
+      duration: duration,
+      isLoading: isPreparing(videoId)
     };
   }
 
@@ -1200,8 +1240,9 @@ export class BridgeScriptlet implements IScriptlet {
   }
 
   function pause() {
-    /* 사용자가 직접 멈춘 것이므로 되살리기를 중단한다. */
+    /* 사용자가 직접 멈춘 것이므로 되살리기도, 준비 중 표시도 걷는다. */
     stopWantingPlayback();
+    endPreparing();
     var player = moviePlayer();
     try {
       if (player && typeof player.pauseVideo === 'function') { player.pauseVideo(); return; }
@@ -1309,6 +1350,60 @@ export class BridgeScriptlet implements IScriptlet {
    * 로드됐는지 확인하고, 안 됐으면 플레이어 API 로 직접 물린다.
    * ================================================================== */
 
+  /* ================================================================== *
+   * 재생 준비 상태
+   *
+   * 곡을 고른 순간부터 실제로 소리가 나기까지 몇 초가 뜬다(SPA 이동 + 플레이어
+   * 로드 + 자동재생 해제). 그 사이 화면이 아무 말도 안 하면 "왜 안 나오지?"가 된다.
+   * 그래서 준비 중이라는 사실을 트랙 상태에 실어 보낸다.
+   * ================================================================== */
+
+  var pendingPlay = null;   /* { videoId: string, from: string, at: number } */
+
+  /**
+   * 곡을 고른 순간 호출한다. 목표 videoId 를 아직 모르면 빈 문자열로 준다.
+   *
+   * 시작 시점에 무엇이 재생 중이었는지 함께 남긴다. 듣던 곡이 계속 흘러나오는
+   * 상태에서 다른 재생목록을 고른 경우, 그 소리를 "재생이 시작됐다"로
+   * 오인하지 않기 위해서다.
+   */
+  function beginPreparing(videoId) {
+    pendingPlay = { videoId: videoId || '', from: currentVideoId(), at: Date.now() };
+  }
+
+  function endPreparing() { pendingPlay = null; }
+
+  var PREPARE_TIMEOUT_MS = 25000;
+
+  /**
+   * 아직 준비 중인가.
+   *
+   * 노린 곡을 알면 그 곡이 물렸는지 본다. 모르면 "시작할 때와 다른 곡"이
+   * 실제로 소리를 내고 있는지로 판단한다.
+   *
+   * 어떤 이유로든 끝내 재생되지 않을 때 표시가 영원히 남지 않도록 시한을 둔다.
+   */
+  function isPreparing(videoId) {
+    if (!pendingPlay) { return false; }
+
+    if (Date.now() - pendingPlay.at > PREPARE_TIMEOUT_MS) {
+      endPreparing();
+      return false;
+    }
+
+    var arrived = pendingPlay.videoId
+      ? videoId === pendingPlay.videoId
+      : !!videoId && videoId !== pendingPlay.from;
+    if (!arrived) { return true; }
+
+    var media = mediaEl();
+    var started = !!(media && !media.paused && !media.ended &&
+      isFinite(media.duration) && media.duration > 0 && media.currentTime > 0);
+
+    if (started) { endPreparing(); }
+    return !started;
+  }
+
   function watchPath(videoId, playlistId) {
     if (videoId) {
       var path = '/watch?v=' + encodeURIComponent(videoId);
@@ -1324,16 +1419,48 @@ export class BridgeScriptlet implements IScriptlet {
     return !!(media && isFinite(media.duration) && media.duration > 0);
   }
 
+  /**
+   * "노린 곡"이 물렸는지.
+   *
+   * hasLoadedMedia 만으로는 부족하다. 듣던 곡이 계속 재생 중이면 그것만으로
+   * 조건이 참이 되어, 새로 고른 곡이 안 물렸는데도 폴백이 걸리지 않는다.
+   * (보관함에서 일부 항목만 재생되던 증상의 한 갈래)
+   */
+  function watchArrived(videoId, before) {
+    var now = currentVideoId();
+    if (videoId ? now !== videoId : now === before) { return false; }
+    return hasLoadedMedia();
+  }
+
+  /**
+   * 조건이 만족될 때까지 짧은 간격으로 확인하고, 시한 안에 안 되면 포기한다.
+   *
+   * 예전에는 그냥 setTimeout 으로 한 번만 봤는데, 그러면 SPA 이동이 실패한 경우
+   * 대기 시간을 통째로 다 쓰고 나서야 다음 수단으로 넘어간다. 성공한 경우에도
+   * 실패한 경우에도 손해라, 성공/실패를 알아채는 즉시 움직이도록 바꿨다.
+   */
+  function waitFor(check, timeoutMs, onTimeout) {
+    var deadline = Date.now() + timeoutMs;
+
+    (function poll() {
+      if (check()) { return; }
+      if (Date.now() >= deadline) { onTimeout(); return; }
+      window.setTimeout(poll, 200);
+    })();
+  }
+
   function startWatch(videoId, playlistId) {
     var path = watchPath(videoId, playlistId);
     log('재생 시작 요청: ' + path);
 
+    var before = currentVideoId();
+    function arrived() { return watchArrived(videoId, before); }
+
+    beginPreparing(videoId);
     navigate(path);
 
-    /* 1차 확인: SPA 라우팅으로 곡이 물렸는가 */
-    window.setTimeout(function () {
-      if (hasLoadedMedia()) { return; }
-
+    /* 1차: SPA 라우팅으로 곡이 물렸는가 */
+    waitFor(arrived, 2000, function () {
       /*
        * 2차: 플레이어에 직접 물린다.
        * loadVideoById 는 YTM 의 큐를 거치지 않고 플레이어에 바로 곡을 넣는다.
@@ -1345,17 +1472,15 @@ export class BridgeScriptlet implements IScriptlet {
         try {
           player.loadVideoById(videoId);
           requestPlayback();
-          return;
         } catch (e) {}
       }
 
-      /* 3차: 그래도 안 되면 전체 로드. 어차피 재생 중이 아니라 잃을 게 없다. */
-      window.setTimeout(function () {
-        if (hasLoadedMedia()) { return; }
+      /* 3차: 그래도 안 되면 전체 로드. 어차피 노린 곡이 안 걸린 상태라 잃을 게 없다. */
+      waitFor(arrived, 3000, function () {
         log('플레이어 API 도 실패 -> 전체 로드: ' + path);
         window.location.href = path;
-      }, 3000);
-    }, 3000);
+      });
+    });
   }
 
   /* ================================================================== *
@@ -1412,9 +1537,17 @@ export class BridgeScriptlet implements IScriptlet {
    * ================================================================== */
 
   var boundMedia = null;
-  var MEDIA_EVENTS = ['play', 'pause', 'ended', 'loadedmetadata', 'durationchange', 'seeked'];
+  var MEDIA_EVENTS = ['play', 'pause', 'ended', 'loadedmetadata', 'canplay', 'durationchange', 'seeked'];
 
   function onMediaEvent(event) {
+    /*
+     * 소스가 붙는 순간 바로 재생을 건다.
+     * 감시 틱에 맡기면 최대 1초를 그냥 흘려보내는데, 재생 버튼을 누른 직후의
+     * 1초는 사용자가 가장 예민하게 느끼는 구간이다.
+     */
+    var type = event && event.type;
+    if (userWantsPlayback && (type === 'loadedmetadata' || type === 'canplay')) { play(); }
+
     /* 재생이 왜 끊겼는지 추적할 수 있도록 정지 순간의 상태를 남긴다. */
     if (event && event.type === 'pause' && boundMedia) {
       var player = moviePlayer();
@@ -1503,6 +1636,17 @@ export class BridgeScriptlet implements IScriptlet {
         startWatch(cached[0].videoId, playlistId);
         return;
       }
+
+      /*
+       * 목록 조회와 페이지 이동을 겹쳐 돌리면 안 된다. 실기기에서 확인:
+       * SPA 이동이 진행 중인 fetch 를 0.5초 만에 취소해 버려서("Failed to fetch")
+       * 첫 곡 ID 를 못 얻고, videoId 없이 들어간 /watch?list= 는 유튜브가
+       * "YouTube is not currently available on this device." 라는 60초짜리
+       * 안내 영상을 물린다. 순서를 지켜야 한다.
+       *
+       * 대신 기다리는 동안 화면이 조용하지 않도록 준비 중 표시를 먼저 켠다.
+       */
+      beginPreparing('');
 
       requestPlaylistTracks(playlistId).then(function (tracks) {
         startWatch(tracks.length ? tracks[0].videoId : '', playlistId);

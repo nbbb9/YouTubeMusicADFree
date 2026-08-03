@@ -20,13 +20,13 @@ const shared = {
 const dark = {
   ...shared,
   /** 앱 배경 */
-  canvas: '#0a0a0c',
+  canvas: '#08080a',
   /** 카드·바 배경 */
-  surface: '#17171b',
+  surface: '#141417',
   /** 한 단계 밝은 표면(썸네일 자리, 눌림 상태) */
-  surfaceRaised: '#26262c',
-  /** 경계선 — 배경과 거의 붙어 보일 만큼 은은하게 */
-  border: '#26262c',
+  surfaceRaised: '#1f1f24',
+  /** 경계선 —— 배경과 거의 붙어 보일 만큼 은은하게 */
+  border: '#232329',
 
   /** 기본 글자 */
   content: '#fafafa',
@@ -40,22 +40,23 @@ const dark = {
   /** 주요 액션 버튼 배경 */
   accent: '#fafafa',
   /** accent 위의 글자 */
-  onAccent: '#0a0a0c',
+  onAccent: '#08080a',
 };
 
 const light = {
   ...shared,
   canvas: '#ffffff',
-  surface: '#f4f4f5',
-  surfaceRaised: '#e4e4e7',
-  border: '#e4e4e7',
+  /* 흰 배경 위의 카드는 아주 옅어야 한다. 진하면 목록이 얼룩덜룩해 보인다. */
+  surface: '#f6f6f7',
+  surfaceRaised: '#eaeaec',
+  border: '#e6e6e9',
 
-  content: '#18181b',
-  contentMuted: '#52525b',
-  contentSubtle: '#71717a',
-  contentFaint: '#a1a1aa',
+  content: '#0f0f12',
+  contentMuted: '#5b5b63',
+  contentSubtle: '#7a7a83',
+  contentFaint: '#a8a8b0',
 
-  accent: '#18181b',
+  accent: '#0f0f12',
   onAccent: '#ffffff',
 };
 

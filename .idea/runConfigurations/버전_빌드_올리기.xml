@@ -1,0 +1,15 @@
+<component name="ProjectRunConfigurationManager">
+  <!--
+    1.2.0.0 -> 1.2.0.1. 같은 기능을 다시 내보낼 때(가장 자주 쓴다).
+  -->
+  <configuration default="false" name="버전 ↑ 빌드" type="js.build_tools.npm" nameIsGenerated="false" folderName="버전">
+    <package-json value="$PROJECT_DIR$/package.json" />
+    <command value="run" />
+    <scripts>
+      <script value="version:build" />
+    </scripts>
+    <node-interpreter value="project" />
+    <envs />
+    <method v="2" />
+  </configuration>
+</component>

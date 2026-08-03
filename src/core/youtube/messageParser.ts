@@ -37,6 +37,7 @@ export function parseWebMessage(raw: string): WebToNativeMessage | null {
               isPlaying: asBoolean(payload.isPlaying),
               position: asNumber(payload.position),
               duration: asNumber(payload.duration),
+              isLoading: asBoolean(payload.isLoading),
             },
           }
         : null;

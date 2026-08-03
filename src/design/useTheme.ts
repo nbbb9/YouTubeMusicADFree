@@ -1,15 +1,15 @@
+import {useCallback} from 'react';
 import {useColorScheme} from 'nativewind';
 
 import type {ColorPalette} from './tokens';
 import {dark, light} from './tokens';
+import {saveTheme} from './themeStorage';
 
 export interface Theme {
   /** 현재 적용 중인 팔레트. StatusBar 색처럼 클래스로 못 주는 곳에 쓴다. */
   colors: ColorPalette;
   isDark: boolean;
-  /** 'system' 이면 기기 설정을 따라간다. */
-  scheme: 'light' | 'dark' | 'system';
-  /** 라이트 <-> 다크 수동 전환. */
+  /** 라이트 <-> 다크 수동 전환. 선택은 앱을 껐다 켜도 유지된다. */
   toggle(): void;
 }
 
@@ -25,10 +25,16 @@ export function useTheme(): Theme {
 
   const isDark = colorScheme === 'dark';
 
+  const toggle = useCallback(() => {
+    const next = isDark ? 'light' : 'dark';
+    setColorScheme(next);
+    // 다음 실행 때 그대로 복원되도록 남겨 둔다.
+    saveTheme(next);
+  }, [isDark, setColorScheme]);
+
   return {
     colors: isDark ? dark : light,
     isDark,
-    scheme: colorScheme ?? 'system',
-    toggle: () => setColorScheme(isDark ? 'light' : 'dark'),
+    toggle,
   };
 }

@@ -15,7 +15,7 @@ class MainApplication : Application(), ReactApplication {
       packageList =
         PackageList(this).packages.apply {
           // 이 앱 자체의 네이티브 모듈은 autolink 대상이 아니라 직접 등록한다.
-          add(PlaybackServicePackage())
+          add(AppNativePackage())
         },
     )
   }

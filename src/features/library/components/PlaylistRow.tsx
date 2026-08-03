@@ -25,30 +25,30 @@ export const PlaylistRow = ({playlist, onOpen, onPlay}: PlaylistRowProps) => {
   const handlePlay = useCallback(() => onPlay(playlist), [onPlay, playlist]);
 
   return (
-    <View className="flex-row items-center mb-2 pr-3 bg-surface rounded-card overflow-hidden">
+    <View className="flex-row items-center mb-2.5 pr-2.5 bg-surface rounded-card overflow-hidden">
       <TouchableOpacity
         onPress={handleOpen}
         activeOpacity={0.6}
         accessibilityRole="button"
         accessibilityLabel={`${playlist.title} 곡 목록 열기`}
-        className="flex-1 flex-row items-center p-3">
+        className="flex-1 flex-row items-center p-3.5">
         {playlist.thumbnailUrl ? (
           <Image
             source={{uri: playlist.thumbnailUrl}}
-            className="w-14 h-14 rounded-lg bg-surfaceRaised"
+            className="w-16 h-16 rounded-xl bg-surfaceRaised"
             resizeMode="cover"
             accessibilityIgnoresInvertColors
           />
         ) : (
-          <View className="w-14 h-14 rounded-lg bg-surfaceRaised" />
+          <View className="w-16 h-16 rounded-xl bg-surfaceRaised" />
         )}
 
         <View className="flex-1 ml-4">
-          <Text className="text-content text-base font-semibold" numberOfLines={1}>
+          <Text className="text-content text-lg font-bold tracking-tight" numberOfLines={2}>
             {playlist.title}
           </Text>
           {playlist.subtitle ? (
-            <Text className="text-contentSubtle text-xs mt-1" numberOfLines={1}>
+            <Text className="text-contentSubtle text-[13px] mt-1" numberOfLines={1}>
               {playlist.subtitle}
             </Text>
           ) : null}
@@ -61,9 +61,9 @@ export const PlaylistRow = ({playlist, onOpen, onPlay}: PlaylistRowProps) => {
         accessibilityRole="button"
         accessibilityLabel={`${playlist.title} 재생`}
         // 히트 영역을 넉넉히 잡아 손가락으로도 정확히 눌린다.
-        hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
-        className="w-11 h-11 bg-accent rounded-full items-center justify-center">
-        <Text className="text-onAccent font-bold">▶</Text>
+        hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
+        className="w-12 h-12 bg-accent rounded-full items-center justify-center">
+        <Text className="text-onAccent text-base font-bold">▶</Text>
       </TouchableOpacity>
     </View>
   );

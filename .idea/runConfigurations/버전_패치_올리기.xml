@@ -1,0 +1,15 @@
+<component name="ProjectRunConfigurationManager">
+  <!--
+    1.2.0.5 -> 1.2.1.0. 버그를 고쳤을 때.
+  -->
+  <configuration default="false" name="버전 ↑ 패치" type="js.build_tools.npm" nameIsGenerated="false" folderName="버전">
+    <package-json value="$PROJECT_DIR$/package.json" />
+    <command value="run" />
+    <scripts>
+      <script value="version:patch" />
+    </scripts>
+    <node-interpreter value="project" />
+    <envs />
+    <method v="2" />
+  </configuration>
+</component>

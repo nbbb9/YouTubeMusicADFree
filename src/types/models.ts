@@ -14,6 +14,13 @@ export interface TrackState {
   position: number;
   /** 초 단위. 0 이면 아직 모름 */
   duration: number;
+  /**
+   * 곡을 고른 뒤 실제로 소리가 나기까지의 구간.
+   *
+   * 페이지 이동·플레이어 로드·자동재생 해제에 몇 초가 걸린다. 그 사이 화면이
+   * 아무 말도 안 하면 "재생 화면인데 왜 조용하지?"가 되므로 표시에 쓴다.
+   */
+  isLoading: boolean;
 }
 
 /** 로그인한 구글 계정. */
