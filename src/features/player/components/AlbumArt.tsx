@@ -9,7 +9,7 @@ interface AlbumArtProps {
 export const AlbumArt = ({uri}: AlbumArtProps) => {
   if (!uri) {
     return (
-      <View className="w-64 h-64 rounded-art bg-surface items-center justify-center">
+      <View className="w-72 h-72 rounded-art bg-surface items-center justify-center">
         <Text className="text-contentFaint font-bold">Album Art</Text>
       </View>
     );
@@ -18,7 +18,7 @@ export const AlbumArt = ({uri}: AlbumArtProps) => {
   return (
     <Image
       source={{uri}}
-      className="w-64 h-64 rounded-art bg-surface"
+      className="w-72 h-72 rounded-art bg-surface"
       resizeMode="cover"
       accessibilityIgnoresInvertColors
     />

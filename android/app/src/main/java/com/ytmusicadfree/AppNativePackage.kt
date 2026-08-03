@@ -5,12 +5,15 @@ import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.uimanager.ViewManager
 
-/** PlaybackServiceModule 을 React Native 에 등록한다. MainApplication 이 참조한다. */
-class PlaybackServicePackage : ReactPackage {
+/** 이 앱이 직접 만든 네이티브 모듈 묶음. MainApplication 이 등록한다. */
+class AppNativePackage : ReactPackage {
 
     override fun createNativeModules(
         reactContext: ReactApplicationContext,
-    ): List<NativeModule> = listOf(PlaybackServiceModule(reactContext))
+    ): List<NativeModule> = listOf(
+        PlaybackServiceModule(reactContext),
+        AppPreferencesModule(reactContext),
+    )
 
     override fun createViewManagers(
         reactContext: ReactApplicationContext,

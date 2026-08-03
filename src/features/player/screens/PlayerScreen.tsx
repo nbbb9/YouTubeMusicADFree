@@ -2,6 +2,7 @@ import React from 'react';
 import {Text, View} from 'react-native';
 
 import {EMPTY_TRACK} from '@/config';
+import {MarqueeText} from '@/design';
 import type {TrackState} from '@/types';
 
 import {AlbumArt} from '../components/AlbumArt';
@@ -16,20 +17,24 @@ interface PlayerScreenProps {
 }
 
 export const PlayerScreen = ({track, onToggle, onNext, onPrev}: PlayerScreenProps) => (
-  <View className="flex-1 items-center justify-center px-8">
-    <View className="mb-10">
+  <View className="flex-1 items-center justify-center px-7">
+    <View className="mb-12">
       <AlbumArt uri={track.coverUrl} />
     </View>
 
-    <Text className="text-content text-2xl font-bold text-center" numberOfLines={2}>
-      {/* 곡 전환 순간에는 제목이 잠깐 비는데, 그때 빈 화면 대신 대기 문구를 보여 준다. */}
+    {/*
+      유튜브 제목은 대체로 길다. 두 줄로 접으면 화면이 출렁이고 그래도 잘리므로,
+      한 줄로 두고 넘칠 때만 흘려 보여 준다.
+    */}
+    <MarqueeText className="text-content text-[22px] font-bold text-center tracking-tight">
       {track.title || EMPTY_TRACK.title}
-    </Text>
-    <Text className="text-contentMuted text-base text-center mt-2 mb-8" numberOfLines={1}>
+    </MarqueeText>
+
+    <Text className="text-contentMuted text-[15px] text-center mt-2 mb-10" numberOfLines={1}>
       {track.artist}
     </Text>
 
-    <View className="w-full mb-10">
+    <View className="w-full mb-12">
       <ProgressBar position={track.position} duration={track.duration} />
     </View>
 
