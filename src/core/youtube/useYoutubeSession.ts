@@ -45,6 +45,8 @@ export interface YoutubeSessionActions {
   toggle(): void;
   next(): void;
   prev(): void;
+  /** 재생 위치를 옮긴다(초). 재생/정지 상태는 그대로 둔다. */
+  seek(seconds: number): void;
   /** 재생목록을 처음 곡부터 재생한다(행 우측 재생 버튼). */
   playPlaylist(playlistId: string): void;
   /** 재생목록 안을 들여다본다. 재생 중인 곡은 건드리지 않는다(행 본문 탭). */
@@ -315,6 +317,11 @@ export function useYoutubeSession(): YoutubeSession {
         wantsPlaybackRef.current = true;
         controllerRef.current?.prev();
       },
+      /*
+       * 재생 의도(wantsPlaybackRef)를 건드리지 않는다. 멈춰 둔 곡의 위치만
+       * 옮기려던 사람이 손을 떼자마자 소리가 나기 시작하면 안 된다.
+       */
+      seek: seconds => controllerRef.current?.seek(seconds),
       playPlaylist: playlistId => {
         wantsPlaybackRef.current = true;
         beginStartGrace();

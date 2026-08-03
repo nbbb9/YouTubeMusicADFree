@@ -1,0 +1,16 @@
+<component name="ProjectRunConfigurationManager">
+  <!--
+    빌드 번호를 1 올리고 나서 APK 를 만든다.
+    남에게 줄 APK 는 매번 versionCode 가 달라야 폰이 업데이트로 받아 준다.
+  -->
+  <configuration default="false" name="APK 빌드 (버전 ↑)" type="js.build_tools.npm" nameIsGenerated="false" folderName="APK">
+    <package-json value="$PROJECT_DIR$/package.json" />
+    <command value="run" />
+    <scripts>
+      <script value="apk:next" />
+    </scripts>
+    <node-interpreter value="project" />
+    <envs />
+    <method v="2" />
+  </configuration>
+</component>

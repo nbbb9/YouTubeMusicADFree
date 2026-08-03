@@ -170,6 +170,7 @@ export const AppShell = () => {
           onToggle={actions.toggle}
           onNext={actions.next}
           onPrev={actions.prev}
+          onSeek={actions.seek}
         />
       ) : (
         renderLibraryTab()

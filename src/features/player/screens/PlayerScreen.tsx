@@ -14,9 +14,16 @@ interface PlayerScreenProps {
   onToggle(): void;
   onNext(): void;
   onPrev(): void;
+  onSeek(seconds: number): void;
 }
 
-export const PlayerScreen = ({track, onToggle, onNext, onPrev}: PlayerScreenProps) => (
+export const PlayerScreen = ({
+  track,
+  onToggle,
+  onNext,
+  onPrev,
+  onSeek,
+}: PlayerScreenProps) => (
   <View className="flex-1 items-center justify-center px-7">
     <View className="mb-12">
       <AlbumArt uri={track.coverUrl} isLoading={track.isLoading} />
@@ -45,7 +52,7 @@ export const PlayerScreen = ({track, onToggle, onNext, onPrev}: PlayerScreenProp
     </Text>
 
     <View className="w-full mb-12">
-      <ProgressBar position={track.position} duration={track.duration} />
+      <ProgressBar position={track.position} duration={track.duration} onSeek={onSeek} />
     </View>
 
     <PlaybackControls
