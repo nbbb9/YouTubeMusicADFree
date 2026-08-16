@@ -21,11 +21,11 @@ import type {HeadlessYoutubeCoreProps} from './HeadlessYoutubeCore';
 import {PlaybackStartupProfiler, formatStartupProfile} from './playbackTelemetry';
 import {
   ensureNotificationPermission,
-  resumeWebViews,
   stopPlaybackService,
   subscribeToPlaybackCommands,
   updatePlaybackNotification,
 } from './playbackService';
+import {resumeWebViews} from './nativeWebView';
 
 /** 화면이 읽기만 하는 세션 상태. */
 export interface YoutubeSessionState {
@@ -253,8 +253,13 @@ export function useYoutubeSession(): YoutubeSession {
     if (!track.videoId) {
       return;
     }
-    updatePlaybackNotification(track.title, track.artist, track.isPlaying);
-  }, [track.videoId, track.isPlaying, track.title, track.artist]);
+    updatePlaybackNotification({
+      title: track.title,
+      artist: track.artist,
+      artworkUrl: track.coverUrl,
+      isPlaying: track.isPlaying,
+    });
+  }, [track.videoId, track.isPlaying, track.title, track.artist, track.coverUrl]);
 
   /*
    * 백그라운드 재생 유지.

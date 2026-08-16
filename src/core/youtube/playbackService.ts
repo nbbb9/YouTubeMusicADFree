@@ -1,5 +1,7 @@
 import {DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform} from 'react-native';
 
+import {resumeWebViews} from './nativeWebView';
+
 /**
  * 안드로이드 포그라운드 서비스 + 미디어 알림 제어.
  *
@@ -8,9 +10,8 @@ import {DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform} from 'r
  *   2. 알림·잠금화면의 재생 컨트롤 —— 버튼이 눌리면 이벤트로 되돌아온다.
  */
 interface PlaybackServiceModule {
-  start(title: string, artist: string, isPlaying: boolean): void;
+  start(title: string, artist: string, artworkUrl: string, isPlaying: boolean): void;
   stop(): void;
-  resumeWebViews(): void;
 }
 
 /** 알림·잠금화면·이어폰 버튼이 보내오는 명령. */
@@ -37,24 +38,25 @@ export async function ensureNotificationPermission(): Promise<void> {
  * 재생 상태를 알린다.
  * 곡이나 재생/정지 상태가 바뀔 때마다 불러도 된다 —— 알림 내용만 갱신된다.
  */
-export function updatePlaybackNotification(
-  title: string,
-  artist: string,
-  isPlaying: boolean,
-): void {
-  nativeModule?.start(title, artist, isPlaying);
+export interface NowPlaying {
+  title: string;
+  artist: string;
+  /** 잠금화면·미디어 패널에 띄울 그림. 없으면 빈 문자열. */
+  artworkUrl: string;
+  isPlaying: boolean;
+}
+
+export function updatePlaybackNotification(nowPlaying: NowPlaying): void {
+  nativeModule?.start(
+    nowPlaying.title,
+    nowPlaying.artist,
+    nowPlaying.artworkUrl,
+    nowPlaying.isPlaying,
+  );
 }
 
 export function stopPlaybackService(): void {
   nativeModule?.stop();
-}
-
-/**
- * 백그라운드로 밀린 WebView 를 깨운다.
- * 크로미움이 창이 안 보일 때 타이머를 멈추기 때문에 주기적으로 찔러 준다.
- */
-export function resumeWebViews(): void {
-  nativeModule?.resumeWebViews();
 }
 
 /**
@@ -77,9 +79,27 @@ export function subscribeToPlaybackCommands(
    * JS 리스너가 조용한 것으로 확인했다.
    */
   const subscription = DeviceEventEmitter.addListener(EVENT_NAME, (command: string) => {
-    if (command === 'toggle' || command === 'next' || command === 'prev') {
-      handler(command);
+    if (command !== 'toggle' && command !== 'next' && command !== 'prev') {
+      return;
     }
+
+    /*
+     * 조작하기 전에 웹뷰부터 깨운다.
+     *
+     * 백그라운드에서는 이벤트가 여기까지 멀쩡히 도착하는데도 아무 일이 일어나지
+     * 않았다. 실기기 추적 결과, 끊기는 곳은 마지막 한 칸이었다 —— 크로미움이
+     * 잠재운 웹뷰에는 injectJavaScript 가 닿지 않는다(네이티브·JS 로그는 모두
+     * 찍히는데 웹뷰 안의 로그만 없었다).
+     *
+     * 깨우기와 조작 모두 UI 스레드 큐를 타므로, 여기서 순서대로 부르면
+     * 웹뷰가 깨어난 뒤에 명령이 실행된다. 재생 유지(nudge)가 쓰는 것과 같은 순서다.
+     */
+    /*
+     * 조작하기 전에 웹뷰부터 깨운다. 재생 유지(nudge)가 쓰는 것과 같은 순서다.
+     * 명령 자체는 handler 가 세션 상태를 거쳐 웹뷰로 보낸다.
+     */
+    resumeWebViews();
+    handler(command);
   });
 
   return () => subscription.remove();

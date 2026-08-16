@@ -1212,18 +1212,6 @@ export class BridgeScriptlet implements IScriptlet {
       ? (meta.artist || cleanArtist(playerData && playerData.author) || '')
       : '';
 
-    /* 제목이 바뀔 때만, 어느 출처에서 온 값인지 남긴다. */
-    if (title !== lastTitleSeen) {
-      lastTitleSeen = title;
-      log(
-        '제목 출처 meta=' + JSON.stringify(meta.title || null) +
-        ' playerData=' + JSON.stringify((playerData && playerData.title) || null) +
-        ' 최종=' + JSON.stringify(title) +
-        ' videoId=' + JSON.stringify(videoId) +
-        ' 미디어=' + (media ? 'o' : 'x') +
-        ' 광고=' + showingAd
-      );
-    }
 
     /* 커버도 같은 기준이다. 광고 썸네일을 앨범아트 자리에 올릴 이유가 없다. */
     var cover = canName
@@ -1253,7 +1241,6 @@ export class BridgeScriptlet implements IScriptlet {
   }
 
   var lastLoggedTrack = '';
-  var lastTitleSeen = null;
 
   function emitTrack(force) {
     if (!onYouTube()) { return; }

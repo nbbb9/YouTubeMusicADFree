@@ -17,6 +17,7 @@ import type {
 } from '@/types';
 
 import {parseWebMessage} from './messageParser';
+import {evaluateInWebViews} from './nativeWebView';
 import {ScriptletRegistry} from './scriptlets';
 import {GoogleAuthUserAgentProvider} from './userAgent';
 
@@ -82,10 +83,17 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
       ? userAgents.getSignInUserAgent()
       : userAgents.getDesktopUserAgent();
 
-    /** 웹뷰 안의 브릿지 API 를 호출한다. 브릿지가 아직 없으면 조용히 무시된다. */
+    /**
+     * 웹뷰 안의 브릿지 API 를 호출한다. 브릿지가 아직 없으면 조용히 무시된다.
+     *
+     * RN 의 injectJavaScript 를 쓰지 않는다. 그쪽은 UIManager 의 뷰 커맨드 큐를
+     * 타는데, 액티비티가 멈춰 있으면 그 큐가 흐르지 않아 명령이 사라진다 ——
+     * 잠금화면·알림의 재생 컨트롤이 백그라운드에서 먹지 않던 원인이었다
+     * (실기기 추적: 페이지 타이머는 정상, 주입만 미도달).
+     */
     const call = useCallback((method: string, ...args: unknown[]) => {
       const argList = args.map(arg => JSON.stringify(arg)).join(',');
-      webViewRef.current?.injectJavaScript(
+      evaluateInWebViews(
         `try{window.__YTM&&window.__YTM.${method}(${argList});}catch(e){};true;`,
       );
     }, []);
