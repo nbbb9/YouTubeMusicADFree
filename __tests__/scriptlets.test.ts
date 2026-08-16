@@ -71,7 +71,7 @@ const globalTextEncoder = (globalThis as any).TextEncoder;
 
 // ────────────────────────────────────────────────────────────────
 describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
-  const media = {duration: 30, currentTime: 0, paused: false};
+  const media = {duration: 30, currentTime: 0, paused: false, muted: false};
   const player = {classList: {contains: (name: string) => name === 'ad-showing'}};
   /** 광고 UI 가 DOM 에 실제로 있는지 (클래스만 남은 상황과 구분하기 위함) */
   let adUiPresent = true;
@@ -216,6 +216,46 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
 
   // ad-showing 클래스는 광고가 끝난 뒤에도 남아 있곤 한다.
   // 그것만 보고 스킵하면 멀쩡한 곡을 끝으로 밀어버린다(실기기에서 의심된 증상).
+  it('광고가 뜨면 스킵보다 먼저 소리부터 끊는다', () => {
+    /*
+     * 스킵에는 한 박자가 걸린다. 그 사이 광고 소리가 그대로 나가면 안 되므로
+     * 음소거가 먼저다.
+     */
+    adUiPresent = true;
+    const {sandbox} = boot();
+    media.muted = false;
+
+    sandbox.window.__YTM_SKIP_AD__();
+
+    expect(media.muted).toBe(true);
+  });
+
+  it('광고가 사라지면 소리를 되돌린다', () => {
+    adUiPresent = true;
+    const {sandbox} = boot();
+    media.muted = false;
+
+    sandbox.window.__YTM_SKIP_AD__();
+    expect(media.muted).toBe(true);
+
+    adUiPresent = false; // 광고 UI 가 사라졌다
+    sandbox.window.__YTM_SKIP_AD__();
+
+    expect(media.muted).toBe(false);
+    adUiPresent = true;
+  });
+
+  it('사용자가 직접 꺼 둔 소리는 되돌리지 않는다', () => {
+    adUiPresent = false;
+    const {sandbox} = boot();
+    media.muted = true; // 사용자가 음소거해 둔 상태
+
+    sandbox.window.__YTM_SKIP_AD__();
+
+    expect(media.muted).toBe(true);
+    adUiPresent = true;
+  });
+
   it('광고 UI 없이 클래스만 남았으면 곡을 건드리지 않는다', () => {
     adUiPresent = false;
     const {sandbox} = boot();

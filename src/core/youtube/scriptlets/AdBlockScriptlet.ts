@@ -22,15 +22,25 @@ import type {IScriptlet} from './IScriptlet';
 /**
  * InnerTube 응답의 광고 편성 필드를 어떻게 다룰지.
  *
- *  empty   빈 값으로 해소한다(기본). 플레이어는 "광고 슬롯은 처리됐고 편성된 것이
- *          없다"로 읽고 곧바로 본편으로 넘어간다.
+ *  off     건드리지 않는다(기본). 광고는 정상 편성되고, 뜨는 즉시 DOM 단계에서
+ *          소리를 끊고 건너뛴다.
+ *  empty   빈 값으로 해소한다. 타입은 지키되 내용을 비운다.
  *  delete  필드를 통째로 지운다(uBO json-prune 원본 방식).
- *  off     건드리지 않는다. 광고는 정상 편성되고 DOM 단계의 스킵만 동작한다.
  *
- * 기본값이 empty 인 이유는 실기기 측정이다. delete 로는 플레이어가 버퍼링
- * 상태(state=3)에 오래 머물렀다 —— 콜드 스타트 3회 평균 10.0초(6.7 / 15.8 / 7.7).
- * 같은 조건에서 off 는 2.9초(2.5 / 3.1 / 3.2)였고, 그때 광고는 DOM 스킵이
- * 0.14초 만에 처리했다. 필드가 "없는" 상태가 플레이어를 멈춰 세운다는 뜻이다.
+ * 기본값이 off 인 이유는 실기기 측정이다. 편성에 손을 대면 플레이어가 재생을
+ * 시작하기 전 버퍼 구간에서 멈춰 서고, 멈추는 시간이 곡마다 크게 다르다.
+ * 곡마다 광고 편성이 다르니 곡마다 다른 지연이 생기는 것이다 ——
+ * "어떤 곡은 빠른데 어떤 곡은 매번 느리다"의 정체가 이것이었다.
+ *
+ * 같은 5곡을 같은 세션에서 잰 버퍼 구간(미디어가 붙은 뒤 소리가 날 때까지):
+ *
+ *   empty  4400 / 21175 / 0 / 4349 / 177 ms   (곡마다 제각각)
+ *   off     125 /   189 / 224 / 274 / 195 ms  (균일)
+ *
+ * delete 는 더 나빴다(콜드 스타트 평균 10.0초 vs off 2.9초).
+ *
+ * 대신 off 에서는 광고가 실제로 편성되므로, DOM 쪽 차단이 빨라야 한다.
+ * 그래서 MutationObserver 로 광고가 뜨는 즉시 반응하고 음소거를 먼저 건다.
  */
 export type AdManifestStrategy = 'empty' | 'delete' | 'off';
 
@@ -223,12 +233,58 @@ export class AdBlockScriptlet implements IScriptlet {
     '.ytp-ad-duration-remaining'
   ].join(',');
 
-  window.__YTM_SKIP_AD__ = function () {
+  /**
+   * 광고가 지금 화면에 떠 있는가.
+   *
+   * 클래스만으로는 부족하다. ad-showing 은 광고가 끝난 뒤에도 남아 있는 경우가
+   * 있어서, 그것만 보고 판단하면 멀쩡한 곡을 광고로 오인한다.
+   * 실제 광고 UI 가 DOM 에 있을 때만 참으로 본다.
+   */
+  function adOnScreen() {
     var player = document.getElementById('movie_player');
-    if (!player || !player.classList) { return; }
+    if (!player || !player.classList) { return false; }
     if (!player.classList.contains('ad-showing') && !player.classList.contains('ad-interrupting')) {
+      return false;
+    }
+    return !!document.querySelector(AD_UI_SELECTOR);
+  }
+
+  /*
+   * 광고가 뜬 순간 소리부터 끊는다.
+   *
+   * 스킵에는 아무리 빨라도 한 박자가 걸린다(스킵 버튼이 활성화되기를 기다려야
+   * 하는 경우도 있다). 그 사이 광고 소리가 그대로 나가면 이 앱의 존재 이유가
+   * 무색해지므로, 건너뛰기 전에 음소거부터 하고 광고가 사라지면 되돌린다.
+   *
+   * 사용자가 직접 음소거해 둔 상태를 덮어쓰지 않도록, 우리가 껐을 때만 되돌린다.
+   */
+  var mutedByUs = false;
+
+  function silenceAd(media) {
+    if (!media || media.muted) { return; }
+    try {
+      media.muted = true;
+      mutedByUs = true;
+    } catch (e) {}
+  }
+
+  function restoreSound(media) {
+    if (!media || !mutedByUs) { return; }
+    try {
+      media.muted = false;
+    } catch (e) {}
+    mutedByUs = false;
+  }
+
+  window.__YTM_SKIP_AD__ = function () {
+    var media = document.querySelector('video');
+
+    if (!adOnScreen()) {
+      restoreSound(media);
       return;
     }
+
+    silenceAd(media);
 
     var skipButton = document.querySelector(SKIP_SELECTOR);
     if (skipButton) {
@@ -238,15 +294,7 @@ export class AdBlockScriptlet implements IScriptlet {
       return;
     }
 
-    /*
-     * 여기서부터는 영상을 끝으로 밀어버리는 파괴적인 동작이다.
-     * ad-showing 클래스는 광고가 끝난 뒤에도 남아 있는 경우가 있어서,
-     * 클래스만 보고 실행하면 멀쩡한 곡을 스킵해 버린다.
-     * 그래서 "실제 광고 UI 가 DOM 에 있을 때"만 실행한다.
-     */
-    if (!document.querySelector(AD_UI_SELECTOR)) { return; }
-
-    var media = document.querySelector('video');
+    /* 스킵 버튼이 없으면 광고 구간을 끝으로 밀어 버린다(파괴적이므로 위에서 이미 검증됨). */
     if (media && isFinite(media.duration) && media.duration > 0) {
       try {
         media.currentTime = media.duration;   /* 광고 구간을 끝으로 밀어 즉시 종료 */
@@ -255,6 +303,52 @@ export class AdBlockScriptlet implements IScriptlet {
       } catch (e) {}
     }
   };
+
+  /*
+   * 광고가 뜨는 순간을 지켜본다.
+   *
+   * 감시 틱(1초)에만 기대면 광고 소리가 최대 1초 새어 나간다. 플레이어 안의
+   * DOM 변화를 직접 보고 그 즉시 반응한다.
+   *
+   * 재생 중 플레이어 내부는 쉴 새 없이 바뀌므로(진행바 등) 콜백을 그대로 두면
+   * 낭비가 크다. 짧게 묶어 100ms 에 한 번만 실제 검사를 돌린다.
+   */
+  var WATCH_THROTTLE_MS = 100;
+  var watchScheduled = false;
+  var adWatcher = null;
+  var watchedPlayer = null;
+
+  function scheduleAdCheck() {
+    if (watchScheduled) { return; }
+    watchScheduled = true;
+    window.setTimeout(function () {
+      watchScheduled = false;
+      try { window.__YTM_SKIP_AD__(); } catch (e) {}
+    }, WATCH_THROTTLE_MS);
+  }
+
+  function watchForAds() {
+    if (typeof MutationObserver !== 'function') { return; }
+
+    var player = document.getElementById('movie_player');
+    if (!player || player === watchedPlayer) { return; }
+
+    /* 플레이어가 통째로 갈렸다. 이전 관찰자는 죽은 노드를 보고 있으므로 버린다. */
+    if (adWatcher) { adWatcher.disconnect(); }
+
+    watchedPlayer = player;
+    adWatcher = new MutationObserver(scheduleAdCheck);
+    adWatcher.observe(player, {
+      attributes: true,
+      attributeFilter: ['class'],
+      childList: true,
+      subtree: true
+    });
+  }
+
+  /* 플레이어는 늦게 생기고 화면 전환마다 새로 만들어진다. 주기적으로 다시 건다. */
+  window.setInterval(watchForAds, 2000);
+  watchForAds();
 
   /* ------------------------------------------------------------------ *
    * 4. 코스메틱 필터 : 프로모션/업셀 배너 숨김 (DOM 을 매 틱 뒤지지 않는다)

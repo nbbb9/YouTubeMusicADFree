@@ -18,6 +18,7 @@ import type {
 } from '@/types';
 
 import type {HeadlessYoutubeCoreProps} from './HeadlessYoutubeCore';
+import {PlaybackStartupProfiler, formatStartupProfile} from './playbackTelemetry';
 import {
   ensureNotificationPermission,
   resumeWebViews,
@@ -89,6 +90,26 @@ export function useYoutubeSession(): YoutubeSession {
   const actionsRef = useRef<YoutubeSessionActions | null>(null);
 
   const [track, setTrack] = useState<TrackState>(EMPTY_TRACK);
+  /* 콜백이 만들어진 시점의 값에 갇히지 않도록 최신 트랙을 따로 들고 있는다. */
+  const trackRef = useRef<TrackState>(EMPTY_TRACK);
+  trackRef.current = track;
+
+  /*
+   * 시작 구간 계측. 관찰만 하고 재생에는 일절 손대지 않는다.
+   * 웹뷰가 아니라 앱 쪽에 두는 이유는 playbackTelemetry.ts 주석 참고.
+   */
+  const profilerRef = useRef(
+    new PlaybackStartupProfiler(startup => {
+      if (__DEV__) {
+        console.log(`[YTM] ${formatStartupProfile(startup)}`);
+      }
+    }),
+  );
+
+  /** 곡을 새로 고르는 모든 갈래가 거친다. 계측의 시작점. */
+  const beginStartupProfile = useCallback((expectedVideoId: string) => {
+    profilerRef.current.start(expectedVideoId, trackRef.current.videoId);
+  }, []);
   const [profile, setProfile] = useState<UserProfile>(EMPTY_PROFILE);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [isLibraryLoading, setLibraryLoading] = useState(false);
@@ -132,10 +153,13 @@ export function useYoutubeSession(): YoutubeSession {
    * 남는다 —— 그게 "로딩은 끝났는데 재생이 안 된다"로 보인다.
    */
   useEffect(() => {
+    /* 계측은 트랙 상태 변화를 그대로 받아 스스로 관문을 판정한다. */
+    profilerRef.current.observe(track);
+
     if (track.isPlaying) {
       endStartGrace();
     }
-  }, [track.isPlaying, endStartGrace]);
+  }, [track, endStartGrace]);
 
   useEffect(
     () => () => {
@@ -201,6 +225,8 @@ export function useYoutubeSession(): YoutubeSession {
 
   const handleReady = useCallback(() => {
     controllerRef.current?.resync();
+    /* 브릿지가 새로 떴다 = 문서를 다시 받았다. 계측에 그 사실을 남긴다. */
+    profilerRef.current.noteReload();
 
     /*
      * 페이지가 통째로 다시 로드되면 웹뷰 안의 "재생하고 싶다"는 의도가 초기화된다.
@@ -353,11 +379,13 @@ export function useYoutubeSession(): YoutubeSession {
       next: () => {
         wantsPlaybackRef.current = true;
         beginStartGrace();
+        beginStartupProfile('');
         controllerRef.current?.next();
       },
       prev: () => {
         wantsPlaybackRef.current = true;
         beginStartGrace();
+        beginStartupProfile('');
         controllerRef.current?.prev();
       },
       /*
@@ -368,19 +396,21 @@ export function useYoutubeSession(): YoutubeSession {
       playPlaylist: playlistId => {
         wantsPlaybackRef.current = true;
         beginStartGrace();
+        beginStartupProfile('');
         controllerRef.current?.playPlaylist(playlistId);
       },
       openPlaylist,
       playTrack: (videoId, playlistId) => {
         wantsPlaybackRef.current = true;
         beginStartGrace();
+        beginStartupProfile(videoId);
         controllerRef.current?.playTrack(videoId, playlistId);
       },
       refreshLibrary,
       openSignIn,
       closeSignIn,
     }),
-    [beginStartGrace, endStartGrace, openPlaylist, refreshLibrary, openSignIn, closeSignIn],
+    [beginStartGrace, endStartGrace, beginStartupProfile, openPlaylist, refreshLibrary, openSignIn, closeSignIn],
   );
 
   actionsRef.current = actions;

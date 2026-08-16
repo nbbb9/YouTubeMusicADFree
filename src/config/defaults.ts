@@ -43,9 +43,13 @@ export const PLAYBACK_NUDGE_MS = 4_000;
 export const PLAYBACK_START_GRACE_MS = 30_000;
 
 /**
- * 광고 편성 필드 처리 방식. 값의 의미는 AdBlockScriptlet 의 AdManifestStrategy 참고.
+ * 광고 편성 필드 처리 방식. 값의 의미와 측정 근거는 AdBlockScriptlet 의
+ * AdManifestStrategy 주석 참고.
+ *
+ * 'off' 가 기본이다. 편성에 손대면 곡마다 재생 시작이 들쭉날쭉해지는데
+ * (버퍼 구간 0~21초), 건드리지 않으면 0.2초 안팎으로 균일하다.
  *
  * 실기기 A/B 로 정한 기본값이다. 'delete' 는 재생 시작이 평균 10.0초,
  * 'off' 는 2.9초였다.
  */
-export const AD_BLOCK_MANIFEST_STRATEGY: AdManifestStrategy = 'empty';
+export const AD_BLOCK_MANIFEST_STRATEGY: AdManifestStrategy = 'off';
