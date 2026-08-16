@@ -1,9 +1,12 @@
+import {AD_BLOCK_FIRST_PLAY_STRATEGY} from '@/config';
+
 import {AdBlockScriptlet} from './AdBlockScriptlet';
 import {BridgeScriptlet} from './BridgeScriptlet';
 import type {IScriptlet} from './IScriptlet';
 
 export type {IScriptlet};
 export {AdBlockScriptlet, BridgeScriptlet};
+export type {AdManifestStrategy} from './AdBlockScriptlet';
 
 /**
  * 주입 페이로드를 조립한다.
@@ -19,7 +22,10 @@ export class ScriptletRegistry {
   private readonly scriptlets: readonly IScriptlet[];
 
   constructor(
-    scriptlets: readonly IScriptlet[] = [new AdBlockScriptlet(), new BridgeScriptlet()],
+    scriptlets: readonly IScriptlet[] = [
+      new AdBlockScriptlet({manifestStrategy: AD_BLOCK_FIRST_PLAY_STRATEGY}),
+      new BridgeScriptlet(),
+    ],
   ) {
     this.scriptlets = scriptlets;
   }

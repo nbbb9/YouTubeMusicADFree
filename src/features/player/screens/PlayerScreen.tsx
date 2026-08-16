@@ -1,13 +1,14 @@
 import React from 'react';
-import {Text, View} from 'react-native';
+import {useWindowDimensions, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
-import {EMPTY_TRACK} from '@/config';
-import {MarqueeText} from '@/design';
+import {TAB_BAR_HEIGHT} from '@/design';
 import type {TrackState} from '@/types';
 
 import {AlbumArt} from '../components/AlbumArt';
 import {PlaybackControls} from '../components/PlaybackControls';
 import {ProgressBar} from '../components/ProgressBar';
+import {TrackHeadline} from '../components/TrackHeadline';
 
 interface PlayerScreenProps {
   track: TrackState;
@@ -17,39 +18,40 @@ interface PlayerScreenProps {
   onSeek(seconds: number): void;
 }
 
-export const PlayerScreen = ({
-  track,
-  onToggle,
-  onNext,
-  onPrev,
-  onSeek,
-}: PlayerScreenProps) => (
+/** 세로 모드 커버 한 변(pt). 화면 폭이 아무리 넓어도 이보다 크게 두지 않는다. */
+const PORTRAIT_ART_SIZE = 288;
+
+/**
+ * 재생 화면.
+ *
+ * 가로로 돌리면 좌우 분할로 바뀐다 —— 세로 스택을 그대로 눕히면 커버가
+ * 화면 높이에 눌려 우표만 해지고 아래쪽 컨트롤은 탭바에 깔린다.
+ *
+ * 회전해도 재생은 끊기지 않는다. AndroidManifest 의 configChanges 에
+ * orientation·screenSize 가 들어 있어 Activity 가 재생성되지 않고, 따라서
+ * 소리를 내고 있는 WebView 도 살아남는다.
+ */
+export const PlayerScreen = (props: PlayerScreenProps) => {
+  const {width, height} = useWindowDimensions();
+
+  return width > height ? <LandscapeLayout {...props} /> : <PortraitLayout {...props} />;
+};
+
+const PortraitLayout = ({track, onToggle, onNext, onPrev, onSeek}: PlayerScreenProps) => (
   <View className="flex-1 items-center justify-center px-7">
-    <View className="mb-12">
+    <View className="mb-12" style={{width: PORTRAIT_ART_SIZE, height: PORTRAIT_ART_SIZE}}>
       <AlbumArt uri={track.coverUrl} isLoading={track.isLoading} />
     </View>
 
     {/*
-      유튜브 제목은 대체로 길다. 두 줄로 접으면 화면이 출렁이고 그래도 잘리므로,
-      한 줄로 두고 넘칠 때만 흘려 보여 준다.
+      w-full 이 빠지면 안 된다. TrackHeadline 이 w-full 이라, 이 래퍼의 폭이
+      내용에 따라 정해지면 되먹임 고리가 생긴다 —— 제목이 흐를 때 Text 에 측정한
+      폭을 박고, 그게 래퍼를 넓히고, 다시 컨테이너 폭이 재측정되며 애니메이션이
+      계속 재시작한다(제목이 초고속으로 떨리는 증상).
     */}
-    <MarqueeText className="text-content text-[22px] font-bold text-center tracking-tight">
-      {track.title || EMPTY_TRACK.title}
-    </MarqueeText>
-
-    {/*
-      준비 중에는 아티스트 대신 진행 상황을 말해 준다. 아티스트 이름은 어차피
-      곡 정보가 도착해야 나오는데, 사용자가 궁금한 건 그 시점에 이름이 아니다.
-    */}
-    <Text
-      className={
-        track.isLoading
-          ? 'text-brand text-[15px] text-center mt-2 mb-10 font-medium'
-          : 'text-contentMuted text-[15px] text-center mt-2 mb-10'
-      }
-      numberOfLines={1}>
-      {track.isLoading ? '재생 준비 중…' : track.artist}
-    </Text>
+    <View className="w-full mb-10">
+      <TrackHeadline track={track} />
+    </View>
 
     <View className="w-full mb-12">
       <ProgressBar position={track.position} duration={track.duration} onSeek={onSeek} />
@@ -63,3 +65,47 @@ export const PlayerScreen = ({
     />
   </View>
 );
+
+/**
+ * 좌: 커버 / 우: 제목·아티스트·재생바·컨트롤.
+ *
+ * 커버는 크기를 숫자로 박지 않는다. 세로 여백을 꽉 채우고 aspectRatio 로 정사각을
+ * 유지하게 두면, 기기 높이나 노치가 달라도 알아서 맞는다.
+ */
+const LandscapeLayout = ({track, onToggle, onNext, onPrev, onSeek}: PlayerScreenProps) => {
+  const insets = useSafeAreaInsets();
+
+  return (
+    <View
+      className="flex-1 flex-row items-center gap-8 px-8 pt-2"
+      style={{
+        /* 탭바가 아래를 덮고 있다. 그만큼 비워 두지 않으면 커버가 그 밑으로 들어간다. */
+        paddingBottom: insets.bottom + TAB_BAR_HEIGHT,
+        /* 가로에서는 노치가 좌우로 온다. */
+        paddingLeft: insets.left + 32,
+        paddingRight: insets.right + 32,
+      }}>
+      <View className="h-full aspect-square">
+        <AlbumArt uri={track.coverUrl} isLoading={track.isLoading} />
+      </View>
+
+      <View className="flex-1 justify-center">
+        <TrackHeadline track={track} align="left" />
+
+        <View className="w-full mt-8 mb-8">
+          <ProgressBar position={track.position} duration={track.duration} onSeek={onSeek} />
+        </View>
+
+        {/* 컨트롤만 가운데로. 제목·재생바는 왼쪽 정렬을 유지한다. */}
+        <View className="w-full items-center">
+          <PlaybackControls
+            isPlaying={track.isPlaying}
+            onToggle={onToggle}
+            onNext={onNext}
+            onPrev={onPrev}
+          />
+        </View>
+      </View>
+    </View>
+  );
+};

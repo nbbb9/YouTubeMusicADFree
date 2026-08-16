@@ -10,7 +10,38 @@ import type {IScriptlet} from './IScriptlet';
  *  - 폴링으로 상태를 "밀어내지" 않는다. 1초 감시 틱은 값이 바뀐 경우에만 메시지를 보낸다.
  *  - 재생 제어는 DOM 버튼이 아니라 movie_player 공식 API 를 우선 사용한다.
  */
+export interface BridgeOptions {
+  /**
+   * 화면 전환에 유튜브 라우터(yt-navigate)를 직접 부를지. 기본 false.
+   *
+   * true 로 두면 SPA 전환이 실제로 동작한다(문서 로드가 세션당 1회로 떨어지는
+   * 것으로 확인). 페이지의 JS 상태도 살아남는다. 그런데 **더 느리다.**
+   *
+   * 한 세션 안에서 /watch 내 곡 전환 5회씩, 앱 시작 변수를 뺀 측정:
+   *
+   *   라우터 ON   17.5 / 5.9 / 18.5 / 0.7 / 10.9 초  (평균 10.7, 문서 로드 1회)
+   *   라우터 OFF   7.7 / 6.6 /  7.4 / 2.6 /  2.3 초  (평균  5.3, 문서 로드 6회)
+   *
+   * 이유는 /watch 문서에 서버가 ytInitialPlayerResponse 를 인라인으로 실어 주기
+   * 때문으로 보인다. 문서를 새로 받으면 플레이어가 그걸 바로 쓰지만, SPA 전환은
+   * player/next 를 네트워크로 따로 받아야 한다. 느린 회선에서 그 왕복이 비싸다.
+   *
+   * 문서를 다시 받으면 페이지의 JS 상태가 날아가지만, 그 피해는 따로 막아 두었다
+   * —— 곡 목록은 페이지의 ytInitialData 에서 다시 읽고, 로딩 표시는 앱이 들고 있다.
+   * 그래서 기본값은 속도를 택한다.
+   *
+   * 회선이 빠른 환경에서는 뒤집힐 수 있다. 그때는 이 값만 true 로 바꾸면 된다.
+   */
+  routerNavigation?: boolean;
+}
+
 export class BridgeScriptlet implements IScriptlet {
+  private readonly routerNavigation: boolean;
+
+  constructor(options: BridgeOptions = {}) {
+    this.routerNavigation = options.routerNavigation ?? false;
+  }
+
   getSource(): string {
     return `
 (function () {
@@ -18,6 +49,9 @@ export class BridgeScriptlet implements IScriptlet {
   window.__YTM_BRIDGE__ = true;
 
   var TICK_MS = 1000;
+
+  /* 화면 전환에 유튜브 라우터를 쓸지. 자세한 근거는 BridgeScriptlet 의 옵션 주석 참고. */
+  var ROUTER_NAVIGATION = ${this.routerNavigation};
 
   function post(type, payload) {
     try {
@@ -129,9 +163,22 @@ export class BridgeScriptlet implements IScriptlet {
     return '';
   }
 
+  /*
+   * 유튜브 영상 ID 는 11자 고정([A-Za-z0-9_-]).
+   *
+   * 플레이어는 초기화 중에 이 형식이 아닌 값을 잠깐 내놓는다(실측: 'ux' 라는 ID 와
+   * 함께 'jb' 라는 제목이 딸려 왔다). 그걸 그대로 믿으면 화면에 정체불명의
+   * 문자열이 곡 제목처럼 뜬다. 그래서 값이 들어오는 지점마다 형식을 확인한다.
+   */
+  var VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+
+  function isValidVideoId(id) {
+    return typeof id === 'string' && VIDEO_ID_PATTERN.test(id);
+  }
+
   function rememberPlayerResponse(json) {
     var details = json && json.videoDetails;
-    if (!details || !details.videoId) { return; }
+    if (!details || !isValidVideoId(details.videoId)) { return; }
     var meta = {
       videoId: details.videoId,
       title: details.title || '',
@@ -1035,6 +1082,10 @@ export class BridgeScriptlet implements IScriptlet {
     readLoggedOutFlag(data);
     if (isBrowseRequest(url)) { diag.browseSeen++; }
     if (isPlayerRequest(url)) {
+      if (!firstPlayerSeen) {
+        firstPlayerSeen = true;
+        log('첫 player 응답 관측 (차단 준비=' + (!!window.__YTM_AD_ACTIVE__) + ')');
+      }
       rememberPlayerResponse(data);
       emitTrack(true);
       return;
@@ -1107,11 +1158,13 @@ export class BridgeScriptlet implements IScriptlet {
     try {
       if (player && typeof player.getVideoData === 'function') {
         var data = player.getVideoData();
-        if (data && data.video_id) { return data.video_id; }
+        if (data && isValidVideoId(data.video_id)) { return data.video_id; }
       }
     } catch (e) {}
+
     var match = window.location.href.match(/[?&]v=([^&]+)/);
-    return match ? match[1] : '';
+    var fromUrl = match ? match[1] : '';
+    return isValidVideoId(fromUrl) ? fromUrl : '';
   }
 
   function domText(selector) {
@@ -1131,14 +1184,43 @@ export class BridgeScriptlet implements IScriptlet {
       if (player && typeof player.getVideoData === 'function') { playerData = player.getVideoData(); }
     } catch (e) {}
 
-    var title = meta.title || (playerData && playerData.title) || domText('ytmusic-player-bar .title') || '';
-    var artist = meta.artist
-      || cleanArtist(playerData && playerData.author)
-      || domText('ytmusic-player-bar .byline')
-      || '';
+    /*
+     * 곡 정보를 내보내도 되는 상태인가.
+     *
+     *  - 어느 곡인지 확정되지 않았거나(videoId 없음)
+     *  - 지금 재생 중인 것이 광고이면
+     *
+     * 아무 이름도 내보내지 않는다. 빈 값이면 화면이 자기 안내문을 쓴다 ——
+     * 광고의 토큰 문자열을 곡 제목인 양 보여 주는 것보다 낫다.
+     */
+    var showingAd = false;
+    try {
+      showingAd = !!(window.__YTM_AD_ACTIVE__ && window.__YTM_AD_ACTIVE__());
+    } catch (e) {}
 
-    var cover = meta.coverUrl
-      || (videoId ? 'https://i.ytimg.com/vi/' + videoId + '/hqdefault.jpg' : '');
+    /*
+     * 이름을 붙여도 되는 조건.
+     *
+     *  - /watch 화면일 것. 이 앱이 곡을 트는 곳은 거기뿐이다. 보관함 화면에서도
+     *    플레이어가 광고 소재를 미리 물고 있어서 그럴듯한 ID 와 토큰 제목이
+     *    딸려 온다(실측: ID "ZHLe92VmAnM", 제목 "kyaNd5UA").
+     *  - 소리를 낼 미디어가 있을 것.
+     *  - 지금 나오는 게 광고가 아닐 것.
+     *
+     * 하나라도 아니면 빈 값을 내보내고, 화면이 자기 안내문을 쓴다.
+     */
+    var canName =
+      window.location.pathname === '/watch' && !!videoId && !!media && !showingAd;
+    var title = canName ? (meta.title || (playerData && playerData.title) || '') : '';
+    var artist = canName
+      ? (meta.artist || cleanArtist(playerData && playerData.author) || '')
+      : '';
+
+
+    /* 커버도 같은 기준이다. 광고 썸네일을 앨범아트 자리에 올릴 이유가 없다. */
+    var cover = canName
+      ? (meta.coverUrl || 'https://i.ytimg.com/vi/' + videoId + '/hqdefault.jpg')
+      : '';
 
     var duration = 0;
     if (media && isFinite(media.duration) && media.duration > 0) {
@@ -1153,11 +1235,17 @@ export class BridgeScriptlet implements IScriptlet {
       isPlaying: !!(media && !media.paused && !media.ended && media.readyState > 2),
       position: media ? Math.floor(media.currentTime || 0) : 0,
       duration: duration,
-      isLoading: isPreparing(videoId)
+      /*
+       * 시작 대기 중이거나, 버퍼링으로 끊겼거나, 광고가 지나가는 중이거나.
+       * 셋 다 "아직 듣고 싶은 소리가 나오지 않는다".
+       */
+      isLoading: isPreparing(videoId) || (userWantsPlayback && audio.stalled) ||
+        (userWantsPlayback && showingAd)
     };
   }
 
   var lastLoggedTrack = '';
+  var firstPlayerSeen = false;
 
   function emitTrack(force) {
     if (!onYouTube()) { return; }
@@ -1259,25 +1347,45 @@ export class BridgeScriptlet implements IScriptlet {
     emitTrack(true);
   }
 
+  /*
+   * 이전/다음.
+   *
+   * 목표 videoId 를 빈 문자열로 열어 둔다. 유튜브의 큐가 무엇을 다음으로 볼지는
+   * (자동재생·셔플 때문에) 우리가 단정할 수 없으므로, 특정 곡을 지목하는 대신
+   * "지금과 다른 곡에서 소리가 나기 시작하면 끝" 으로 판정하게 한다.
+   *
+   * 준비 상태를 여는 것이 핵심이다. 이게 없으면 버튼을 눌러도 화면이 몇 초 동안
+   * 아무 반응이 없어 멈춘 것처럼 보인다.
+   */
   function next() {
+    beginPreparing('');
+    requestPlayback();
+
     var player = moviePlayer();
     try {
-      if (player && typeof player.nextVideo === 'function') { player.nextVideo(); requestPlayback(); return; }
+      if (player && typeof player.nextVideo === 'function') { player.nextVideo(); return; }
     } catch (e) {}
     clickFirst('.next-button, tp-yt-paper-icon-button.next-button');
-    requestPlayback();
   }
 
   function prev() {
+    beginPreparing('');
+    requestPlayback();
+
     var player = moviePlayer();
     try {
-      if (player && typeof player.previousVideo === 'function') { player.previousVideo(); requestPlayback(); return; }
+      if (player && typeof player.previousVideo === 'function') { player.previousVideo(); return; }
     } catch (e) {}
     clickFirst('.previous-button, tp-yt-paper-icon-button.previous-button');
-    requestPlayback();
   }
 
   function seek(seconds) {
+    /*
+     * 사용자가 직접 옮긴 위치를 되돌리면 안 된다.
+     * (enforceStartFromBeginning 도 여기를 거치지만, 그쪽은 이미 해제한 뒤에 부른다)
+     */
+    disarmStartGuard();
+
     var player = moviePlayer();
     try {
       if (player && typeof player.seekTo === 'function') { player.seekTo(seconds, true); emitTrack(true); return; }
@@ -1290,6 +1398,65 @@ export class BridgeScriptlet implements IScriptlet {
    * SPA 라우팅 (전체 리로드 없이 화면 전환)
    * ================================================================== */
 
+  /*
+   * 유튜브 웹앱의 루트 엘리먼트 후보.
+   *
+   *   ytd-app     www.youtube.com (지금 이 앱이 쓰는 곳)
+   *   ytmusic-app music.youtube.com
+   *
+   * 이름이 앞에 있는 것부터 찾는다. 유튜브가 루트 이름을 바꾸면 여기만 고치면 된다.
+   */
+  var APP_ROOTS = ['ytd-app', 'ytmusic-app'];
+
+  function appRoot() {
+    for (var i = 0; i < APP_ROOTS.length; i++) {
+      var el = document.querySelector(APP_ROOTS[i]);
+      if (el) { return el; }
+    }
+    return null;
+  }
+
+  var missingRootWarned = false;
+
+  /**
+   * 유튜브의 라우터를 직접 부른다.
+   *
+   * 웹앱이 스스로 화면을 바꿀 때 쓰는 이벤트를 그대로 쏜다. 앵커를 만들어
+   * 클릭을 흉내내는 방식이 데스크톱에서 통하지 않기 때문이다 —— 그쪽 핸들러는
+   * href 가 아니라 엘리먼트에 붙은 endpoint 객체(data)를 읽는데, 우리가 만든
+   * 평범한 <a> 에는 그게 없어서 핸들러가 빠지고 브라우저가 링크를 그냥 따라간다.
+   * 그러면 문서를 통째로 다시 받는다.
+   *
+   * @return 이벤트를 쏘았으면 true(먹혔는지는 호출부가 URL 로 확인한다).
+   */
+  function routerNavigate(path, videoId, playlistId) {
+    var root = appRoot();
+    if (!root || typeof CustomEvent !== 'function') { return false; }
+
+    try {
+      var endpoint = {
+        commandMetadata: {
+          webCommandMetadata: {url: path, webPageType: 'WEB_PAGE_TYPE_WATCH', rootVe: 3832}
+        }
+      };
+
+      if (videoId) {
+        endpoint.watchEndpoint = {videoId: videoId, startTimeSeconds: START_AT_SECONDS};
+        if (playlistId) { endpoint.watchEndpoint.playlistId = playlistId; }
+      }
+
+      root.dispatchEvent(new CustomEvent('yt-navigate', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        detail: {endpoint: endpoint}
+      }));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function spaNavigate(path) {
     try {
       var link = document.createElement('a');
@@ -1298,11 +1465,20 @@ export class BridgeScriptlet implements IScriptlet {
       link.style.display = 'none';
 
       /*
-       * 반드시 ytmusic-app "안"에 넣어야 한다. 유튜브의 라우터는 앱 루트 엘리먼트에
+       * 반드시 앱 루트 "안"에 넣어야 한다. 유튜브의 라우터는 앱 루트 엘리먼트에
        * 위임 리스너를 걸어 두는데, body 직속으로 붙이면 클릭 이벤트가 앱 루트를
-       * 통과하지 않아 라우터가 반응하지 않는다.
+       * 통과하지 않아 라우터가 반응하지 않는다. 그러면 브라우저가 링크를 그대로
+       * 따라가 문서를 통째로 다시 받는다 —— 실기기에서 2~3초짜리 전환이 15초가
+       * 되고, 페이지의 JS 상태(재생 준비 상태·곡 목록 캐시·광고 차단 수)가
+       * 전부 초기화된다.
        */
-      var host = document.querySelector('ytmusic-app') || document.body || document.documentElement;
+      var root = appRoot();
+      if (!root && !missingRootWarned) {
+        missingRootWarned = true;
+        log('앱 루트를 못 찾음 -> SPA 라우팅 불가(전체 로드로 떨어짐). APP_ROOTS 확인 필요');
+      }
+
+      var host = root || document.body || document.documentElement;
       host.appendChild(link);
 
       link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
@@ -1320,26 +1496,46 @@ export class BridgeScriptlet implements IScriptlet {
    * Premium 미가입 계정은 문서 요청이 /musicpremium 으로 되돌려지기 때문에,
    * 폴백이 오히려 앱을 업셀 페이지에 가둬 버린다. 대신 SPA 이동을 여러 번 시도한다.
    */
-  function navigate(path) {
+  function navigate(path, videoId, playlistId) {
     var before = window.location.pathname + window.location.search;
     if (before === path) { return; }
 
-    var attempts = 0;
+    function moved() { return window.location.pathname + window.location.search !== before; }
 
-    (function attempt() {
-      if (window.location.pathname + window.location.search !== before) { return; }
+    /*
+     * 1순위는 라우터 직접 호출이다. 이게 먹으면 문서를 다시 받지 않으므로
+     * 전환이 빠르고, 페이지의 JS 상태(재생 준비 상태·곡 목록 캐시·광고 차단 수)도
+     * 살아남는다.
+     */
+    if (ROUTER_NAVIGATION && routerNavigate(path, videoId, playlistId)) {
+      window.setTimeout(function () {
+        if (moved()) { log('SPA 라우팅: 라우터 호출로 이동'); return; }
+        anchorNavigate();
+      }, 400);
+      return;
+    }
 
-      if (attempts >= 4) {
-        diag.navFallback = true;
-        log('SPA 라우팅 실패: ' + path);
-        postDiag();
-        return;
-      }
+    anchorNavigate();
 
-      attempts++;
-      spaNavigate(path);
-      window.setTimeout(attempt, 800);
-    })();
+    /* 2순위. 데스크톱에서는 대개 전체 로드로 떨어지지만 아무것도 안 하는 것보단 낫다. */
+    function anchorNavigate() {
+      var attempts = 0;
+
+      (function attempt() {
+        if (moved()) { return; }
+
+        if (attempts >= 4) {
+          diag.navFallback = true;
+          log('SPA 라우팅 실패: ' + path);
+          postDiag();
+          return;
+        }
+
+        attempts++;
+        spaNavigate(path);
+        window.setTimeout(attempt, 800);
+      })();
+    }
   }
 
   /* ================================================================== *
@@ -1349,6 +1545,125 @@ export class BridgeScriptlet implements IScriptlet {
    * (재생바 길이가 0:00 인 채로 멈춰 있는 증상). 그래서 이동 후 실제로 영상이
    * 로드됐는지 확인하고, 안 됐으면 플레이어 API 로 직접 물린다.
    * ================================================================== */
+
+  /* ================================================================== *
+   * 재생 진행 관측 — "소리가 실제로 나고 있는가"
+   *
+   * paused 가 false 인 것만으로는 부족하다. 플레이어가 재생 상태로 들어간 뒤에도
+   * 버퍼링 중이면 소리는 나지 않고, 그때 로딩 표시를 걷으면 "재생 중이라는데
+   * 왜 조용하지"가 된다.
+   *
+   * 그래서 상태 플래그가 아니라 재생 위치의 "전진"으로 판정한다. timeupdate 는
+   * 초당 네 번쯤 오므로 실제로 소리가 나기 시작한 순간을 250ms 안에 잡는다.
+   * 이 구획은 판정만 하고 아무것도 지시하지 않는다.
+   * ================================================================== */
+
+  var audio = {videoId: '', lastTime: -1, audible: false, stalled: false};
+
+  function resetAudioObservation(videoId) {
+    audio = {videoId: videoId || '', lastTime: -1, audible: false, stalled: false};
+  }
+
+  function observePlayback() {
+    var media = mediaEl();
+    if (!media) { return; }
+
+    /* 곡이 바뀌면 이전 곡의 관측은 아무 의미가 없다. */
+    var videoId = currentVideoId();
+    if (videoId !== audio.videoId) { resetAudioObservation(videoId); }
+
+    var now = media.currentTime || 0;
+
+    if (media.paused || media.ended) {
+      /* 멈춰 있는 동안은 끊긴 것이 아니다. */
+      audio.stalled = false;
+      audio.lastTime = now;
+      return;
+    }
+
+    if (isFinite(media.duration) && media.duration > 0) { markPhase('길이확보'); }
+    if (!media.paused) { markPhase('재생상태'); }
+
+    if (audio.lastTime >= 0 && now > audio.lastTime) {
+      if (!audio.audible) { markPhase('소리남'); reportPhases(); }
+      audio.audible = true;
+      audio.stalled = false;
+    }
+    audio.lastTime = now;
+  }
+
+  /** 버퍼링으로 소리가 끊겼다(waiting/stalled 이벤트). */
+  function markStalled() {
+    if (audio.audible) { audio.stalled = true; }
+  }
+
+  function isAudible(videoId) {
+    return audio.videoId === videoId && audio.audible;
+  }
+
+  /* ================================================================== *
+   * 시작 구간 계측
+   *
+   * "느리다"는 말만으로는 고칠 수 없다. 곡을 고른 순간부터 소리가 날 때까지를
+   * 몇 개의 관문으로 쪼개 각각 몇 ms 가 걸렸는지 남긴다. 어느 구간이 범인인지
+   * 로그 한 줄로 드러난다.
+   * ================================================================== */
+
+  var phase = null;   /* { at: number, marks: [] } */
+
+  function beginPhases() { phase = {at: Date.now(), marks: []}; }
+
+  function markPhase(name) {
+    if (!phase) { return; }
+    for (var i = 0; i < phase.marks.length; i++) {
+      if (phase.marks[i].name === name) { return; }   /* 첫 도달만 기록 */
+    }
+    phase.marks.push({name: name, ms: Date.now() - phase.at});
+  }
+
+  /*
+   * 준비 중에 플레이어가 어떤 상태를 거치는지 남긴다.
+   *
+   * "느리다"의 정체가 광고인지(ad-showing), 버퍼링인지(state=3), 아예 시작을
+   * 안 한 것인지(state=-1) 구분하려면 이 전이를 봐야 한다.
+   *   -1 미시작 · 0 종료 · 1 재생 · 2 정지 · 3 버퍼링 · 5 대기
+   */
+  var lastPlayerState = '';
+
+  function tracePlayerState() {
+    /*
+     * 재생을 원하는데 아직 소리가 안 나는 구간만 본다.
+     * pendingPlay 로 묶지 않는 이유: 문서가 다시 로드되면 그 상태가 사라져
+     * 정작 궁금한 구간이 추적에서 빠진다.
+     */
+    if (!userWantsPlayback || audio.audible) { lastPlayerState = ''; return; }
+
+    var player = moviePlayer();
+    if (!player) { return; }
+
+    var state = '';
+    try { state = String(player.getPlayerState ? player.getPlayerState() : '?'); } catch (e) { state = '!'; }
+
+    var cls = String(player.className || '');
+    var ad = cls.indexOf('ad-showing') !== -1 || cls.indexOf('ad-interrupting') !== -1;
+    var signature = state + '|' + ad;
+
+    if (signature === lastPlayerState) { return; }
+    lastPlayerState = signature;
+
+    log('플레이어 상태 state=' + state + (ad ? ' 광고표시' : '') + ' cls=' + cls.substring(0, 70));
+  }
+
+  function reportPhases() {
+    if (!phase || !phase.marks.length) { return; }
+
+    var parts = [];
+    for (var i = 0; i < phase.marks.length; i++) {
+      parts.push(phase.marks[i].name + '=' + phase.marks[i].ms);
+    }
+    log('시작 구간(ms) ' + parts.join(' '));
+    phase = null;
+  }
 
   /* ================================================================== *
    * 재생 준비 상태
@@ -1369,6 +1684,7 @@ export class BridgeScriptlet implements IScriptlet {
    */
   function beginPreparing(videoId) {
     pendingPlay = { videoId: videoId || '', from: currentVideoId(), at: Date.now() };
+    beginPhases();
   }
 
   function endPreparing() { pendingPlay = null; }
@@ -1396,21 +1712,88 @@ export class BridgeScriptlet implements IScriptlet {
       : !!videoId && videoId !== pendingPlay.from;
     if (!arrived) { return true; }
 
-    var media = mediaEl();
-    var started = !!(media && !media.paused && !media.ended &&
-      isFinite(media.duration) && media.duration > 0 && media.currentTime > 0);
+    /*
+     * 노린 곡이 물린 것만으로는 끝이 아니다. 실제로 소리가 나기 시작해야
+     * 준비가 끝난 것이다 —— 그 판정은 재생 진행 관측이 맡는다.
+     */
+    if (!isAudible(videoId)) { return true; }
 
-    if (started) { endPreparing(); }
-    return !started;
+    endPreparing();
+    return false;
   }
 
-  function watchPath(videoId, playlistId) {
-    if (videoId) {
-      var path = '/watch?v=' + encodeURIComponent(videoId);
-      if (playlistId) { path += '&list=' + encodeURIComponent(playlistId); }
-      return path;
+  /* ================================================================== *
+   * 재생 시작 지점 — 언제나 처음부터
+   *
+   * 유튜브는 로그인 계정의 시청 위치를 기억했다가 그 지점부터 이어 튼다.
+   * 이 앱에서는 두 가지로 손해다.
+   *   - 한 시간짜리 영상의 중간으로 들어가면 그 구간의 세그먼트를 따로 받아야
+   *     해서 시작이 눈에 띄게 늦다.
+   *   - 재생목록에서 곡을 고르는 행위는 "처음부터 듣겠다"는 뜻이다.
+   *
+   * 막는 방법을 세 겹으로 둔다. 앞의 둘은 요청 단계에서 끝내고, 마지막은
+   * 그 둘이 무시됐을 때만 도는 보정이다. 유튜브가 t 파라미터를 언제 존중하는지
+   * 보장이 없어서 관측된 결과로 되돌리는 쪽을 남겨 둔다.
+   * ================================================================== */
+
+  var START_AT_SECONDS = 0;
+
+  /** 이어보기로 튄 것으로 볼 최소 위치(초). 버퍼링 오차와 구분한다. */
+  var RESUME_TOLERANCE_SEC = 3;
+
+  /** 보정을 지켜보는 시간. 이 안에 안 걸리면 정상 시작으로 본다. */
+  var START_GUARD_MS = 15000;
+
+  /* { videoId: string, until: number } | null */
+  var startGuard = null;
+
+  function armStartGuard(videoId) {
+    startGuard = { videoId: videoId || '', until: Date.now() + START_GUARD_MS };
+  }
+
+  function disarmStartGuard() { startGuard = null; }
+
+  /**
+   * 세 번째 겹: 저장된 위치에서 시작됐으면 처음으로 되돌린다.
+   *
+   * 곡을 고른 직후의 짧은 창 안에서만, 노린 곡에 대해서만, 한 번만 동작한다.
+   * 정상적으로 0 부터 시작한 것을 확인하면 그 자리에서 감시를 끝내므로
+   * 듣는 도중에 되감기는 일이 없다. 사용자가 직접 재생바를 옮기면(seek)
+   * 그 즉시 감시를 해제한다 —— 사용자의 의도가 언제나 우선이다.
+   */
+  function enforceStartFromBeginning() {
+    if (!startGuard) { return; }
+
+    if (Date.now() > startGuard.until) { disarmStartGuard(); return; }
+    if (startGuard.videoId && currentVideoId() !== startGuard.videoId) { return; }
+
+    var media = mediaEl();
+    if (!media || !isFinite(media.duration) || media.duration <= 0) { return; }
+
+    if (media.currentTime > RESUME_TOLERANCE_SEC) {
+      log('이어보기 위치에서 시작됨 -> 처음으로: ' + Math.floor(media.currentTime) + 's');
+      disarmStartGuard();
+      seek(START_AT_SECONDS);
+      return;
     }
-    return playlistId ? '/watch?list=' + encodeURIComponent(playlistId) : '/watch';
+
+    /* 처음부터 실제로 흐르기 시작했다면 더 볼 것이 없다. */
+    if (!media.paused) { disarmStartGuard(); }
+  }
+
+  /**
+   * 첫 번째 겹: 주소에 시작 지점을 못박는다.
+   * t 는 유튜브가 문서 단계에서 읽으므로 플레이어가 뜨기 전에 이미 반영된다.
+   */
+  function watchPath(videoId, playlistId) {
+    var path = videoId
+      ? '/watch?v=' + encodeURIComponent(videoId)
+      : (playlistId ? '/watch?list=' + encodeURIComponent(playlistId) : '/watch');
+
+    if (!videoId && !playlistId) { return path; }
+    if (videoId && playlistId) { path += '&list=' + encodeURIComponent(playlistId); }
+
+    return path + '&t=' + START_AT_SECONDS;
   }
 
   /** 영상이 실제로 물렸는지. 길이를 알게 됐다면 소스가 붙은 것이다. */
@@ -1449,38 +1832,179 @@ export class BridgeScriptlet implements IScriptlet {
     })();
   }
 
+
   function startWatch(videoId, playlistId) {
-    var path = watchPath(videoId, playlistId);
-    log('재생 시작 요청: ' + path);
+    beginPreparing(videoId);
+    armStartGuard(videoId);
+    requestPlayback();
 
     var before = currentVideoId();
     function arrived() { return watchArrived(videoId, before); }
 
-    beginPreparing(videoId);
-    navigate(path);
+    var path = watchPath(videoId, playlistId);
 
-    /* 1차: SPA 라우팅으로 곡이 물렸는가 */
-    waitFor(arrived, 2000, function () {
-      /*
-       * 2차: 플레이어에 직접 물린다.
-       * loadVideoById 는 YTM 의 큐를 거치지 않고 플레이어에 바로 곡을 넣는다.
-       * 큐가 필요 없는 "지금 이 곡을 듣고 싶다" 에는 이걸로 충분하다.
-       */
-      var player = moviePlayer();
-      if (videoId && player && typeof player.loadVideoById === 'function') {
-        log('SPA 로 곡이 안 물림 -> loadVideoById 로 직접 재생: ' + videoId);
-        try {
-          player.loadVideoById(videoId);
-          requestPlayback();
-        } catch (e) {}
-      }
+    /** 이동 경로. 느리지만 어디서든 통한다. */
+    function goByNavigation() {
+      log('재생 시작(이동): ' + path);
+      markPhase('이동요청');
+      navigate(path, videoId, playlistId);
 
-      /* 3차: 그래도 안 되면 전체 로드. 어차피 노린 곡이 안 걸린 상태라 잃을 게 없다. */
-      waitFor(arrived, 3000, function () {
-        log('플레이어 API 도 실패 -> 전체 로드: ' + path);
-        window.location.href = path;
+      /* 이동으로 안 물렸으면 플레이어에 직접 넣어 본다. */
+      waitFor(arrived, 2500, function () {
+        var player = moviePlayer();
+        if (videoId && player && typeof player.loadVideoById === 'function') {
+          log('이동으로 안 물림 -> 플레이어에 직접 투입: ' + videoId);
+          markPhase('플레이어투입');
+          try {
+            player.loadVideoById({videoId: videoId, startSeconds: START_AT_SECONDS});
+            return;
+          } catch (e) {}
+        }
+
+        /* 마지막 수단. 문서를 통째로 받는 만큼 느리므로 정말 안 될 때만 온다. */
+        waitFor(arrived, 3000, function () {
+          log('플레이어 API 도 실패 -> 전체 로드: ' + path);
+          window.location.href = path;
+        });
       });
-    });
+    }
+
+    /*
+     * 플레이어 API 로 곡만 갈아 끼우는 "빠른 길"을 시도했다가 걷어냈다.
+     *
+     * loadPlaylist / loadVideoById 를 이미 떠 있는 watch 플레이어에 걸어 봤지만
+     * 실기기에서 한 번도 곡이 바뀌지 않았다(특히 LL 같은 특수 목록). 대신 결과를
+     * 기다리는 시간만 매번 더 붙었다. 되살릴 생각이면 먼저 저 API 가 이 환경에서
+     * 실제로 먹는지부터 확인할 것 —— 로그의 '재생 시작' 줄로 바로 보인다.
+     */
+    goByNavigation();
+  }
+
+  /* ================================================================== *
+   * 다음 곡 미리 받기
+   *
+   * 할 수 있는 것과 없는 것을 분명히 해 둔다.
+   *
+   * 소리를 내는 주체는 유튜브 웹 플레이어이고, 우리는 그 위에서 지시만 한다.
+   * 그 플레이어는 곡마다 미디어 파이프라인을 새로 세우며, 다음 곡을 미리
+   * 물려 두는 API 를 밖으로 열어 주지 않는다. 그래서 이 자리에서 "틈 없는
+   * 전환"을 만들 수는 없다. 대신 다음 곡이 시작될 때 치러야 할 비용을 미리
+   * 치러 둔다.
+   *
+   *   - /player 응답: 곡 정보와 스트리밍 주소. 미리 받아 두면 제목·아티스트·
+   *     커버가 전환 즉시 뜬다(응답을 기다리며 비어 있던 구간이 사라진다).
+   *   - 미디어 서버 연결: 2 바이트짜리 Range 요청으로 DNS·TLS·CDN 엣지까지만
+   *     깨워 둔다. 데이터는 사실상 쓰지 않으면서 연결 수립을 임계 경로에서 뺀다.
+   *
+   * 지금 곡이 실제로 흐르기 시작한 뒤에만 움직인다. 시작도 하기 전에 다른
+   * 요청을 끼워 넣으면 정작 듣고 싶은 곡이 늦어진다.
+   * ================================================================== */
+
+  var preloadedFor = '';   /* 어느 곡을 듣는 중에 준비를 끝냈는지 */
+  var preloadedIds = {};   /* videoId -> true. 같은 곡을 두 번 받지 않는다 */
+
+  function currentPlaylistId() {
+    var match = window.location.search.match(/[?&]list=([^&]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+  }
+
+  /**
+   * 지금 재생목록의 곡 목록. 출처가 둘이다.
+   *
+   *   1) 재생목록을 열거나 걸 때 받아 둔 캐시
+   *   2) 지금 보고 있는 /watch 페이지에 박힌 ytInitialData 의 재생 대기열
+   *
+   * 2 가 필요한 이유: 캐시는 페이지의 JS 상태라, 문서가 다시 로드되면
+   * (재생 폴백, 안드로이드의 렌더러 회수 등) 통째로 사라진다. 그런 순간에도
+   * 다음 곡이 무엇인지는 지금 페이지 안에 그대로 들어 있다.
+   * 2 로 알아낸 것은 캐시에 넣어 두어 다음부터는 다시 훑지 않는다.
+   */
+  function playlistTracks(playlistId) {
+    var cached = tracksByPlaylist[playlistId];
+    if (cached && cached.length) { return cached; }
+
+    try {
+      if (!window.ytInitialData) { return []; }
+      /* collectTracks 는 재생 대기열 renderer 만 받아들이므로 추천 영상이 섞이지 않는다. */
+      var found = collectTracks(window.ytInitialData);
+      if (found.length && playlistId) { tracksByPlaylist[playlistId] = found; }
+      return found;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /** 목록에서 지금 곡의 다음. 마지막 곡이거나 목록을 모르면 빈 문자열. */
+  function nextInPlaylist(playlistId, videoId) {
+    var tracks = playlistTracks(playlistId);
+    if (!tracks.length || !videoId) { return ''; }
+
+    for (var i = 0; i < tracks.length - 1; i++) {
+      if (tracks[i].videoId === videoId) { return tracks[i + 1].videoId; }
+    }
+    return '';
+  }
+
+  /**
+   * 미디어 서버로 가는 길만 열어 둔다.
+   *
+   * 실제 음원을 받아 두지는 않는다 —— 유튜브가 어떤 구간을 어떤 방식으로
+   * 요청할지 보장이 없어서 받아 둬도 재사용된다는 보장이 없고, 그건 그냥
+   * 사용자 데이터를 태우는 것이다. 연결 수립만 미리 끝낸다.
+   */
+  function warmMediaConnection(playerResponse) {
+    try {
+      var streaming = playerResponse && playerResponse.streamingData;
+      var formats = (streaming && streaming.adaptiveFormats) || [];
+
+      for (var i = 0; i < formats.length; i++) {
+        var format = formats[i];
+        /* url 이 없는 형식(signatureCipher)은 우리가 풀 수 없으니 건너뛴다. */
+        if (!format.url || String(format.mimeType || '').indexOf('audio/') !== 0) { continue; }
+
+        nativeFetch
+          .call(window, format.url, {headers: {Range: 'bytes=0-1'}, credentials: 'omit'})
+          .catch(function () {});
+        return;
+      }
+    } catch (e) {}
+  }
+
+  function preloadNextTrack() {
+    var videoId = currentVideoId();
+    if (!videoId || videoId === preloadedFor) { return; }
+    if (!isAudible(videoId)) { return; }
+
+    var playlistId = currentPlaylistId();
+    var tracks = playlistTracks(playlistId);
+
+    /*
+     * 목록을 아직 모르면 이 곡에 대한 시도를 끝내지 않는다.
+     * ytInitialData 가 늦게 채워지는 경우가 있어 다음 틱에 다시 본다.
+     */
+    if (!tracks.length) { return; }
+
+    /* 여기서부터는 답이 나온 것이다. 같은 곡을 듣는 동안 다시 계산하지 않는다. */
+    preloadedFor = videoId;
+
+    var nextId = nextInPlaylist(playlistId, videoId);
+    if (!nextId) {
+      log('다음 곡 없음(마지막): list=' + (playlistId || '-') + ' ' + tracks.length + '곡');
+      return;
+    }
+    if (preloadedIds[nextId]) { return; }
+    preloadedIds[nextId] = true;
+
+    innertubeRequest('player', {videoId: nextId})
+      .then(function (data) {
+        rememberPlayerResponse(data);
+        warmMediaConnection(data);
+        log('다음 곡 준비 완료: ' + nextId);
+      })
+      .catch(function (error) {
+        preloadedIds[nextId] = false;
+        log('다음 곡 준비 실패: ' + nextId + ' / ' + String((error && error.message) || error));
+      });
   }
 
   /* ================================================================== *
@@ -1537,19 +2061,30 @@ export class BridgeScriptlet implements IScriptlet {
    * ================================================================== */
 
   var boundMedia = null;
-  var MEDIA_EVENTS = ['play', 'pause', 'ended', 'loadedmetadata', 'canplay', 'durationchange', 'seeked'];
+  var MEDIA_EVENTS = [
+    'play', 'pause', 'ended', 'loadedmetadata', 'canplay', 'durationchange', 'seeked',
+    /* 소리가 실제로 나는지 / 끊겼는지를 보기 위한 것들 */
+    'timeupdate', 'waiting', 'stalled'
+  ];
 
   function onMediaEvent(event) {
+    var type = event && event.type;
+
+    observePlayback();
+    if (type === 'waiting' || type === 'stalled') { markStalled(); }
+
     /*
      * 소스가 붙는 순간 바로 재생을 건다.
      * 감시 틱에 맡기면 최대 1초를 그냥 흘려보내는데, 재생 버튼을 누른 직후의
      * 1초는 사용자가 가장 예민하게 느끼는 구간이다.
      */
-    var type = event && event.type;
-    if (userWantsPlayback && (type === 'loadedmetadata' || type === 'canplay')) { play(); }
+    if (type === 'loadedmetadata' || type === 'canplay') {
+      enforceStartFromBeginning();
+      if (userWantsPlayback) { play(); }
+    }
 
     /* 재생이 왜 끊겼는지 추적할 수 있도록 정지 순간의 상태를 남긴다. */
-    if (event && event.type === 'pause' && boundMedia) {
+    if (type === 'pause' && boundMedia) {
       var player = moviePlayer();
       log(
         '일시정지 t=' + Math.floor(boundMedia.currentTime || 0) +
@@ -1558,7 +2093,12 @@ export class BridgeScriptlet implements IScriptlet {
         ' cls=' + ((player && player.className) ? String(player.className).substring(0, 60) : '-')
       );
     }
-    emitTrack(true);
+
+    /*
+     * timeupdate 는 초당 네 번쯤 온다. 그때마다 강제로 방송하면 같은 내용을
+     * 네 번 보내게 되므로 변화가 있을 때만 내보낸다(위치는 초 단위라 1초에 한 번).
+     */
+    emitTrack(type !== 'timeupdate');
   }
 
   function bindMedia() {
@@ -1573,6 +2113,10 @@ export class BridgeScriptlet implements IScriptlet {
 
     boundMedia = media;
     if (!media) { return; }
+
+    /* 엘리먼트가 통째로 갈렸다. 이전 관측은 버린다. */
+    resetAudioObservation(currentVideoId());
+    markPhase('미디어연결');
 
     for (var j = 0; j < MEDIA_EVENTS.length; j++) {
       media.addEventListener(MEDIA_EVENTS[j], onMediaEvent);
@@ -1593,11 +2137,22 @@ export class BridgeScriptlet implements IScriptlet {
       checkInlineLoginSignals();
       postDiag();
       bindMedia();
+      observePlayback();
+      tracePlayerState();
       if (window.__YTM_SKIP_AD__) { window.__YTM_SKIP_AD__(); }
+      enforceStartFromBeginning();
       enforcePlayback();
       emitTrack(false);
       emitProfile();
       postDiag();
+
+      /*
+       * 미리 받기는 맨 뒤에, 그리고 자기 try 안에서 돈다.
+       * 재생 유지(enforcePlayback)보다 앞에 두면, 여기서 예외가 나는 순간
+       * 바깥 catch 가 삼켜 그 틱의 재생 복구가 통째로 건너뛰어진다.
+       * 편의 기능이 핵심 기능을 볼모로 잡으면 안 된다.
+       */
+      try { preloadNextTrack(); } catch (e) {}
     } catch (e) {}
   }, TICK_MS);
 

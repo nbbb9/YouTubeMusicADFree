@@ -38,6 +38,7 @@ class PlaybackService : Service() {
 
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_ARTIST = "artist"
+        private const val EXTRA_ARTWORK = "artworkUrl"
         private const val EXTRA_IS_PLAYING = "isPlaying"
 
         /** 알림 버튼이 이 서비스로 되돌아올 때 쓰는 액션. */
@@ -56,10 +57,17 @@ class PlaybackService : Service() {
          * 재생 상태를 알린다. 이미 떠 있으면 알림 내용만 갱신된다.
          * 곡이 바뀔 때마다 호출해도 안전하다.
          */
-        fun start(context: Context, title: String, artist: String, isPlaying: Boolean) {
+        fun start(
+            context: Context,
+            title: String,
+            artist: String,
+            artworkUrl: String,
+            isPlaying: Boolean,
+        ) {
             val intent = Intent(context, PlaybackService::class.java)
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_ARTIST, artist)
+                .putExtra(EXTRA_ARTWORK, artworkUrl)
                 .putExtra(EXTRA_IS_PLAYING, isPlaying)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -78,7 +86,11 @@ class PlaybackService : Service() {
 
     private var currentTitle = "재생 중"
     private var currentArtist = ""
+    private var currentArtworkUrl = ""
     private var currentlyPlaying = true
+
+    /** 아트워크를 받아 오는 일만 맡는다. 이 서비스는 네트워크를 직접 다루지 않는다. */
+    private val artwork = ArtworkLoader()
 
     /** 바인딩은 쓰지 않는다. 시작/정지와 알림 액션만 있으면 된다. */
     override fun onBind(intent: Intent?): IBinder? = null
@@ -101,12 +113,14 @@ class PlaybackService : Service() {
                     currentTitle = it
                 }
                 currentArtist = intent?.getStringExtra(EXTRA_ARTIST).orEmpty()
+                currentArtworkUrl = intent?.getStringExtra(EXTRA_ARTWORK).orEmpty()
                 currentlyPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, true) ?: true
             }
         }
 
         updateMediaSession()
         startForeground(NOTIFICATION_ID, buildNotification())
+        ensureArtwork()
 
         // 시스템이 서비스를 죽였다면 마지막 Intent 로 되살린다.
         return START_STICKY
@@ -154,15 +168,46 @@ class PlaybackService : Service() {
         listener?.invoke(command)
     }
 
+    /**
+     * 아트워크를 확보한다.
+     *
+     * 받아 오는 데 시간이 걸리므로 알림은 먼저 띄우고, 도착하면 그때 다시 그린다.
+     * 그림 하나 때문에 컨트롤이 늦게 뜨면 안 된다.
+     */
+    private fun ensureArtwork() {
+        val url = currentArtworkUrl
+        if (url.isBlank() || artwork.cached(url) != null) return
+
+        artwork.load(url) {
+            // 그 사이 곡이 바뀌었다면 지난 그림이다. 버린다.
+            if (url != currentArtworkUrl) return@load
+
+            updateMediaSession()
+            runCatching {
+                val manager = getSystemService(NotificationManager::class.java)
+                manager?.notify(NOTIFICATION_ID, buildNotification())
+            }
+        }
+    }
+
     private fun updateMediaSession() {
         val session = mediaSession ?: return
 
-        session.setMetadata(
-            MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentArtist)
-                .build(),
-        )
+        val metadata = MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentArtist)
+
+        /*
+         * 잠금화면과 미디어 패널은 세션의 메타데이터에서 그림을 찾는다.
+         * 아직 못 받았으면 넣지 않는다 —— 빈 값을 넣으면 이전 곡의 그림이 남는 것보다
+         * 나을 게 없고, 도착하는 즉시 다시 그린다.
+         */
+        artwork.cached(currentArtworkUrl)?.let {
+            metadata.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it)
+            metadata.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, it)
+        }
+
+        session.setMetadata(metadata.build())
 
         session.setPlaybackState(
             PlaybackStateCompat.Builder()
@@ -231,6 +276,8 @@ class PlaybackService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(currentTitle)
             .setContentText(currentArtist)
+            /* 펼친 알림에 뜨는 그림. 세션 메타데이터와 별개로 지정해야 한다. */
+            .setLargeIcon(artwork.cached(currentArtworkUrl))
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)

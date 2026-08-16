@@ -1,5 +1,6 @@
 package com.ytmusicadfree
 
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -53,8 +54,10 @@ class PlaybackServiceModule(
      * 이미 서비스가 떠 있으면 알림 내용만 갱신된다.
      */
     @ReactMethod
-    fun start(title: String, artist: String, isPlaying: Boolean) {
-        runCatching { PlaybackService.start(reactContext, title, artist, isPlaying) }
+    fun start(title: String, artist: String, artworkUrl: String, isPlaying: Boolean) {
+        runCatching {
+            PlaybackService.start(reactContext, title, artist, artworkUrl, isPlaying)
+        }
     }
 
     /** 재생이 끝났다. 서비스를 내려 OS 가 자원을 회수할 수 있게 한다. */
@@ -77,12 +80,44 @@ class PlaybackServiceModule(
                 val root = reactContext.currentActivity
                     ?.window
                     ?.decorView
-                    ?.rootView ?: return@runOnUiThread
+                    ?.rootView
+
+                if (root == null) return@runOnUiThread
 
                 forEachWebView(root) { webView ->
                     webView.onResume()
                     // resumeTimers 는 프로세스 내 모든 WebView 에 적용된다(한 번이면 충분).
                     webView.resumeTimers()
+                }
+            }
+        }
+    }
+
+    /**
+     * WebView 안에서 스크립트를 직접 실행한다.
+     *
+     * RN 의 injectJavaScript 는 UIManager 의 뷰 커맨드 큐를 탄다. 액티비티가 멈춰
+     * 있으면 그 큐가 흐르지 않아 명령이 전달되지 않는다 —— 실기기 추적에서
+     * 페이지의 타이머는 멀쩡히 도는데(심장박동 정상) 주입만 닿지 않았다.
+     *
+     * 여기서는 뷰 트리에서 WebView 를 직접 찾아 실행하므로 그 큐를 거치지 않는다.
+     */
+    @ReactMethod
+    fun evaluateInWebViews(script: String) {
+        UiThreadUtil.runOnUiThread {
+            runCatching {
+                val root = reactContext.currentActivity
+                    ?.window
+                    ?.decorView
+                    ?.rootView
+
+                if (root == null) {
+                    Log.d(NAME, "웹뷰를 찾지 못했다: 액티비티 없음")
+                    return@runOnUiThread
+                }
+
+                forEachWebView(root) { webView ->
+                    webView.evaluateJavascript(script, null)
                 }
             }
         }

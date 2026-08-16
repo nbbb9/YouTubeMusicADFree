@@ -10,6 +10,12 @@ interface MarqueeTextProps {
   speed?: number;
   /** 양 끝에서 멈춰 있는 시간(ms). 너무 짧으면 읽기 전에 지나간다. */
   pauseMs?: number;
+  /**
+   * 넘치지 않는 짧은 글자를 어디에 붙일지.
+   *
+   * 넘쳐서 흐르는 중에는 언제나 왼쪽 끝에서 시작하므로 이 값과 무관하다.
+   */
+  align?: 'center' | 'left';
 }
 
 /**
@@ -41,6 +47,7 @@ export const MarqueeText = ({
   className,
   speed = 30,
   pauseMs = 1200,
+  align = 'center',
 }: MarqueeTextProps) => {
   const [containerWidth, setContainerWidth] = useState(0);
   const [textWidth, setTextWidth] = useState(0);
@@ -104,7 +111,13 @@ export const MarqueeText = ({
            * 흐를 때만 잰 폭을 박고 왼쪽 끝에 붙인다.
            * 넘치지 않는 짧은 제목은 폭을 비워 둔 채 가운데 —— 아래 아티스트 줄과 맞는다.
            */
-          style={shouldScroll ? [styles.text, {width: textWidth}] : styles.fitted}>
+          style={
+            shouldScroll
+              ? [styles.text, {width: textWidth}]
+              : align === 'left'
+                ? styles.text
+                : styles.fitted
+          }>
           {children}
         </Text>
       </Animated.View>
