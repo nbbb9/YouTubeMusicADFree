@@ -51,6 +51,10 @@ export interface YoutubeSessionActions {
   prev(): void;
   /** 재생 위치를 옮긴다(초). 재생/정지 상태는 그대로 둔다. */
   seek(seconds: number): void;
+  /** 음량. 0~1. 잠자기 타이머의 페이드아웃이 쓴다. */
+  setVolume(level: number): void;
+  /** 재생 중이면 멈춘다. 이미 멈춰 있으면 아무 일도 하지 않는다. */
+  pausePlayback(): void;
   /** 재생목록을 처음 곡부터 재생한다(행 우측 재생 버튼). */
   playPlaylist(playlistId: string): void;
   /** 재생목록 안을 들여다본다. 재생 중인 곡은 건드리지 않는다(행 본문 탭). */
@@ -416,6 +420,16 @@ export function useYoutubeSession(): YoutubeSession {
        * 옮기려던 사람이 손을 떼자마자 소리가 나기 시작하면 안 된다.
        */
       seek: seconds => controllerRef.current?.seek(seconds),
+      setVolume: level => controllerRef.current?.setVolume(level),
+      /*
+       * toggle 과 다르다. toggle 은 멈춰 있으면 다시 틀어 버린다 ——
+       * 잠자기 타이머는 "멈춰라"만 필요하다.
+       */
+      pausePlayback: () => {
+        wantsPlaybackRef.current = false;
+        endStartGrace();
+        controllerRef.current?.pause();
+      },
       playPlaylist: playlistId => {
         wantsPlaybackRef.current = true;
         beginStartGrace();

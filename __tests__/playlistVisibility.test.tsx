@@ -117,3 +117,97 @@ describe('PlaylistVisibilitySheet', () => {
     expect(confirmed).toEqual([]);
   });
 });
+
+/* ── 잠자기 모드 화면 ─────────────────────────────────────── */
+
+import {SleepTimerSheet} from '@/features/player/components/SleepTimerSheet';
+import {DEFAULT_SLEEP_TIMER} from '@/features/player/sleepTimerRepository';
+import type {SleepTimerSettings} from '@/features/player/sleepTimerRepository';
+
+const IDLE_STATUS = {isRunning: false, remainingMs: 0, isFading: false};
+
+const renderSleep = async (
+  settings: SleepTimerSettings,
+  onChange: (next: SleepTimerSettings) => void = noop,
+) => {
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    tree = ReactTestRenderer.create(
+      <SafeAreaProvider initialMetrics={{frame: FRAME, insets: INSETS}}>
+        <SleepTimerSheet
+          visible
+          playlists={PLAYLISTS}
+          settings={settings}
+          status={IDLE_STATUS}
+          onClose={noop}
+          onChange={onChange}
+          onStart={noop}
+          onStop={noop}
+        />
+      </SafeAreaProvider>,
+    );
+  });
+  return tree;
+};
+
+/** 페이드 토글은 이 화면의 유일한 Switch 다. */
+const fadeSwitch = (tree: ReactTestRenderer.ReactTestRenderer) =>
+  tree.root.findAllByType(Switch)[0];
+
+describe('SleepTimerSheet — 서서히 소리 줄이기', () => {
+  it('1분이면 토글이 잠기고 꺼진 모습이다', async () => {
+    const tree = await renderSleep({...DEFAULT_SLEEP_TIMER, durationMinutes: 1, fadeOut: true});
+
+    expect(fadeSwitch(tree).props.disabled).toBe(true);
+    expect(fadeSwitch(tree).props.value).toBe(false);
+  });
+
+  it('2분부터는 토글을 쓸 수 있다', async () => {
+    const tree = await renderSleep({...DEFAULT_SLEEP_TIMER, durationMinutes: 2, fadeOut: true});
+
+    expect(fadeSwitch(tree).props.disabled).toBe(false);
+    expect(fadeSwitch(tree).props.value).toBe(true);
+  });
+
+  it('잠겨 있어도 저장된 설정은 지우지 않는다', async () => {
+    const changes: SleepTimerSettings[] = [];
+    const tree = await renderSleep(
+      {...DEFAULT_SLEEP_TIMER, durationMinutes: 1, fadeOut: true},
+      next => changes.push(next),
+    );
+
+    /* 그리는 것만으로 설정을 바꿔서는 안 된다 —— 시간을 늘리면 되돌아와야 한다. */
+    expect(changes).toEqual([]);
+    expect(fadeSwitch(tree).props.value).toBe(false);
+  });
+
+  it('분은 1분씩 오르내린다', async () => {
+    const changes: SleepTimerSettings[] = [];
+    const tree = await renderSleep(
+      {...DEFAULT_SLEEP_TIMER, durationMinutes: 30},
+      next => changes.push(next),
+    );
+
+    const increase = tree.root.findAll(
+      node => node.props.accessibilityLabel === '분 늘리기' && !!node.props.onPress,
+    )[0];
+    await ReactTestRenderer.act(() => increase.props.onPress());
+
+    expect(changes[0].durationMinutes).toBe(31);
+  });
+
+  it('1분 밑으로는 내려가지 않는다', async () => {
+    const changes: SleepTimerSettings[] = [];
+    const tree = await renderSleep(
+      {...DEFAULT_SLEEP_TIMER, durationMinutes: 1},
+      next => changes.push(next),
+    );
+
+    const decrease = tree.root.findAll(
+      node => node.props.accessibilityLabel === '분 줄이기' && !!node.props.onPress,
+    )[0];
+    await ReactTestRenderer.act(() => decrease.props.onPress());
+
+    expect(changes[0].durationMinutes).toBe(1);
+  });
+});

@@ -28,6 +28,8 @@ class AppPreferencesModule(
         KEY_THEME to (preferences.getString(KEY_THEME, THEME_SYSTEM) ?: THEME_SYSTEM),
         KEY_HIDDEN_PLAYLISTS to (preferences.getString(KEY_HIDDEN_PLAYLISTS, EMPTY_JSON_ARRAY)
             ?: EMPTY_JSON_ARRAY),
+        KEY_SLEEP_TIMER to (preferences.getString(KEY_SLEEP_TIMER, EMPTY_JSON_OBJECT)
+            ?: EMPTY_JSON_OBJECT),
     )
 
     /** 'light' | 'dark' | 'system' */
@@ -47,6 +49,15 @@ class AppPreferencesModule(
         preferences.edit().putString(KEY_HIDDEN_PLAYLISTS, json).apply()
     }
 
+    /**
+     * 잠자기 모드 설정(재생목록·시간·페이드아웃). JSON 객체 문자열로 담는다.
+     * 구조를 아는 쪽은 JS 이고, 여기서는 문자열 하나를 맡아 둘 뿐이다.
+     */
+    @ReactMethod
+    fun setSleepTimer(json: String) {
+        preferences.edit().putString(KEY_SLEEP_TIMER, json).apply()
+    }
+
     companion object {
         const val NAME = "AppPreferences"
 
@@ -55,5 +66,7 @@ class AppPreferencesModule(
         private const val THEME_SYSTEM = "system"
         private const val KEY_HIDDEN_PLAYLISTS = "hiddenPlaylists"
         private const val EMPTY_JSON_ARRAY = "[]"
+        private const val KEY_SLEEP_TIMER = "sleepTimer"
+        private const val EMPTY_JSON_OBJECT = "{}"
     }
 }

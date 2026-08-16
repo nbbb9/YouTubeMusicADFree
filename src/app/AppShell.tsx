@@ -12,6 +12,8 @@ import {LibraryScreen} from '@/features/library/screens/LibraryScreen';
 import {PlaylistDetailScreen} from '@/features/library/screens/PlaylistDetailScreen';
 import {MiniPlayer} from '@/features/player/components/MiniPlayer';
 import {PlaylistQueueSheet} from '@/features/player/components/PlaylistQueueSheet';
+import {SleepTimerSheet} from '@/features/player/components/SleepTimerSheet';
+import {useSleepTimer} from '@/features/player/useSleepTimer';
 import {PlayerScreen} from '@/features/player/screens/PlayerScreen';
 import type {AppTab, Playlist, PlaylistTrack} from '@/types';
 
@@ -40,6 +42,22 @@ export const AppShell = () => {
   const [isAccountOpen, setAccountOpen] = useState(false);
   const [isQueueOpen, setQueueOpen] = useState(false);
   const [isVisibilityOpen, setVisibilityOpen] = useState(false);
+  const [isSleepOpen, setSleepOpen] = useState(false);
+
+  /*
+   * 잠자기 타이머. 세는 일과 음량 계산은 서비스가 하고, 여기서는 재생 조작만 빌려준다.
+   */
+  const sleep = useSleepTimer({
+    setVolume: actions.setVolume,
+    pausePlayback: actions.pausePlayback,
+  });
+
+  /** 잠자기 모드는 고른 목록을 틀고 나서 시간을 재기 시작한다. */
+  const handleSleepStart = useCallback(() => {
+    actions.playPlaylist(sleep.settings.playlistId);
+    sleep.start();
+    setSleepOpen(false);
+  }, [actions, sleep]);
 
   /*
    * 어떤 목록을 감출지는 이 기기의 보기 방식이다. 세션이 받아 온 원본 목록은
@@ -114,6 +132,7 @@ export const AppShell = () => {
    * 다른 앱과 같은 감각을 주려면 "한 단계씩 되돌아가기" 여야 한다.
    * 아무 데서나 앱이 꺼지면 재생 중이던 음악까지 같이 죽는다.
    *
+   *   잠자기 시트      -> 닫기
    *   표시 편집 시트   -> 닫기
    *   재생목록 시트    -> 닫기
    *   계정 팝업        -> 닫기
@@ -126,6 +145,10 @@ export const AppShell = () => {
    */
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (isSleepOpen) {
+        setSleepOpen(false);
+        return true;
+      }
       if (isVisibilityOpen) {
         setVisibilityOpen(false);
         return true;
@@ -159,6 +182,7 @@ export const AppShell = () => {
     isAccountOpen,
     isQueueOpen,
     isVisibilityOpen,
+    isSleepOpen,
     tab,
     openedPlaylist,
     actions,
@@ -214,6 +238,8 @@ export const AppShell = () => {
         adsBlocked={state.adsBlocked}
         onProfilePress={() => setAccountOpen(true)}
         onSignInPress={actions.openSignIn}
+        onSleepPress={() => setSleepOpen(true)}
+        isSleepTimerRunning={sleep.status.isRunning}
       />
 
       {/* 미니 플레이어는 absolute 로 떠 있으므로 그만큼 자리를 비워 준다. */}
@@ -282,6 +308,17 @@ export const AppShell = () => {
           hidden.replace(ids);
           setVisibilityOpen(false);
         }}
+      />
+
+      <SleepTimerSheet
+        visible={isSleepOpen}
+        playlists={hidden.visible(state.playlists)}
+        settings={sleep.settings}
+        status={sleep.status}
+        onClose={() => setSleepOpen(false)}
+        onChange={sleep.update}
+        onStart={handleSleepStart}
+        onStop={sleep.stop}
       />
 
       <AccountSheet

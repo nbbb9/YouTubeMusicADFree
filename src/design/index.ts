@@ -3,6 +3,7 @@ export {BottomSheet} from './components/BottomSheet';
 export {CircleButton} from './components/CircleButton';
 export {MarqueeText} from './components/MarqueeText';
 export {PillButton} from './components/PillButton';
+export {SleepIcon} from './components/SleepIcon';
 export {SwipeUpArea} from './components/SwipeUpArea';
 export {ThemeIcon} from './components/ThemeIcon';
 export {MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT} from './layout';
