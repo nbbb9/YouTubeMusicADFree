@@ -3,6 +3,7 @@ import {
   formatStartupProfile,
 } from '@/core/youtube/playbackTelemetry';
 import type {StartupProfile} from '@/core/youtube/playbackTelemetry';
+import {AdStrategyPolicy} from '@/core/youtube/adPolicy';
 import {EMPTY_TRACK} from '@/config';
 import type {TrackState} from '@/types';
 
@@ -29,6 +30,27 @@ describe('PlaybackStartupProfiler', () => {
     expect(reports).toEqual([
       {label: 'abc', toMediaMs: 2000, toSoundMs: 7000, reloaded: false},
     ]);
+  });
+
+  it('광고가 지나가는 동안은 시작으로 세지 않는다', () => {
+    /*
+     * 프리롤 광고가 흐르는 동안에도 미디어는 재생 중이다(음소거되어 있을 뿐).
+     * 그걸 시작으로 세면 "2초 만에 재생됐다"고 보고하면서 사용자는 60초를
+     * 조용히 기다리게 된다.
+     */
+    const clock = fakeClock();
+    const reports: StartupProfile[] = [];
+    const profiler = new PlaybackStartupProfiler(p => reports.push(p), clock.now);
+
+    profiler.start('abc', '');
+    clock.advance(2000);
+    profiler.observe(track({videoId: 'abc', duration: 200, isPlaying: true, isLoading: true}));
+    expect(reports).toHaveLength(0);
+
+    clock.advance(58000);
+    profiler.observe(track({videoId: 'abc', duration: 200, isPlaying: true, isLoading: false}));
+
+    expect(reports[0].toSoundMs).toBe(60000);
   });
 
   it('소리가 나기 전까지는 보고하지 않는다', () => {
@@ -100,5 +122,33 @@ describe('formatStartupProfile', () => {
     expect(
       formatStartupProfile({label: 'abc', toMediaMs: 2000, toSoundMs: 7000, reloaded: true}),
     ).toBe('시작 프로파일 총=7000ms (준비=2000ms + 버퍼=5000ms) 문서재로드 abc');
+  });
+});
+
+describe('AdStrategyPolicy', () => {
+  it('첫 곡에는 편성을 막고, 소리가 나면 푼다', () => {
+    const policy = new AdStrategyPolicy('empty', 'off');
+    expect(policy.current()).toBe('empty');
+
+    /* 아직 광고가 지나가는 중 */
+    expect(policy.observe(track({isPlaying: true, isLoading: true}))).toBe(false);
+    expect(policy.current()).toBe('empty');
+
+    expect(policy.observe(track({isPlaying: true, isLoading: false}))).toBe(true);
+    expect(policy.current()).toBe('off');
+  });
+
+  it('한 번 풀면 다시 막지 않는다', () => {
+    const policy = new AdStrategyPolicy('empty', 'off');
+    policy.observe(track({isPlaying: true, isLoading: false}));
+
+    expect(policy.observe(track({isPlaying: false, isLoading: true}))).toBe(false);
+    expect(policy.current()).toBe('off');
+  });
+
+  it('재생 전에는 바뀌지 않는다', () => {
+    const policy = new AdStrategyPolicy('empty', 'off');
+    expect(policy.observe(track({isPlaying: false}))).toBe(false);
+    expect(policy.current()).toBe('empty');
   });
 });

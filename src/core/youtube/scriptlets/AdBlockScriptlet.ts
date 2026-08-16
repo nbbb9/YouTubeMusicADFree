@@ -62,9 +62,13 @@ export class AdBlockScriptlet implements IScriptlet {
   if (window.__YTM_ADBLOCK__) { return; }
   window.__YTM_ADBLOCK__ = true;
 
+  var BOOT_AT = Date.now();
   var MANIFEST_STRATEGY = ${JSON.stringify(this.manifestStrategy)};
   var PRUNE_MANIFEST = MANIFEST_STRATEGY !== 'off';
   var blockedCount = 0;
+
+  /** 스크립트가 살아난 뒤 흐른 시간. 주입이 늦었는지 보는 기준. */
+  function sinceBoot() { return (Date.now() - BOOT_AT) + 'ms'; }
 
   function log(message) {
     try {
@@ -250,13 +254,26 @@ export class AdBlockScriptlet implements IScriptlet {
    * 있어서, 그것만 보고 판단하면 멀쩡한 곡을 광고로 오인한다.
    * 실제 광고 UI 가 DOM 에 있을 때만 참으로 본다.
    */
-  function adOnScreen() {
+  /**
+   * 플레이어가 "지금 광고 구간"이라고 표시하고 있는가. 클래스만 본다.
+   *
+   * 광고가 시작되는 즉시 켜진다. 광고 UI 가 DOM 에 그려지기까지는 시간이 걸려서,
+   * UI 까지 기다리면 그 사이가 측정과 화면 표시에서 통째로 빠진다
+   * (실측: "3047ms 만에 재생됨"을 보고한 86ms 뒤에 60초 광고가 시작됐다).
+   *
+   * 되돌릴 수 없는 동작에는 쓰지 않는다 —— 이 클래스는 광고가 끝난 뒤에도
+   * 잠시 남아 있어서, 이것만 보고 곡을 건너뛰면 멀쩡한 곡을 날린다.
+   */
+  function adFlagged() {
     var player = document.getElementById('movie_player');
     if (!player || !player.classList) { return false; }
-    if (!player.classList.contains('ad-showing') && !player.classList.contains('ad-interrupting')) {
-      return false;
-    }
-    return !!document.querySelector(AD_UI_SELECTOR);
+    return player.classList.contains('ad-showing') ||
+      player.classList.contains('ad-interrupting');
+  }
+
+  /** 광고가 실제로 화면에 떠 있는가. 파괴적인 동작은 반드시 이쪽을 본다. */
+  function adOnScreen() {
+    return adFlagged() && !!document.querySelector(AD_UI_SELECTOR);
   }
 
   /*
@@ -296,7 +313,7 @@ export class AdBlockScriptlet implements IScriptlet {
     diagnosedAd = key;
 
     log(
-      stage +
+      stage + ' t=' + sinceBoot() +
       ' cls=' + (player && player.className ? String(player.className).substring(0, 60) : '-') +
       ' 길이=' + (media ? media.duration : '-') +
       ' 위치=' + (media ? media.currentTime : '-') +
@@ -313,8 +330,14 @@ export class AdBlockScriptlet implements IScriptlet {
    *
    * 함수 하나만 내놓고 서로의 내부는 모른 채로 둔다.
    */
+  log('차단 준비됨 readyState=' + document.readyState + ' 전략=' + MANIFEST_STRATEGY);
+
   window.__YTM_AD_ACTIVE__ = function () {
-    try { return adOnScreen(); } catch (e) { return false; }
+    /*
+     * 표시·계측용이므로 지연 없는 쪽(클래스)을 쓴다.
+     * 잘못 켜져도 "로딩 중"으로 보일 뿐 아무것도 망가지지 않는다.
+     */
+    try { return adFlagged(); } catch (e) { return false; }
   };
 
   window.__YTM_SKIP_AD__ = function () {
@@ -356,6 +379,7 @@ export class AdBlockScriptlet implements IScriptlet {
         media,
         '이전=' + before
       );
+
 
       blockedCount++;
       report();

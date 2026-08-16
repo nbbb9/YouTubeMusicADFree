@@ -43,13 +43,19 @@ export const PLAYBACK_NUDGE_MS = 4_000;
 export const PLAYBACK_START_GRACE_MS = 30_000;
 
 /**
- * 광고 편성 필드 처리 방식. 값의 의미와 측정 근거는 AdBlockScriptlet 의
- * AdManifestStrategy 주석 참고.
+ * 평상시의 광고 편성 처리 방식. 값의 의미는 AdBlockScriptlet 의 AdManifestStrategy 참고.
  *
- * 'off' 가 기본이다. 편성에 손대면 곡마다 재생 시작이 들쭉날쭉해지는데
- * (버퍼 구간 0~21초), 건드리지 않으면 0.2초 안팎으로 균일하다.
- *
- * 실기기 A/B 로 정한 기본값이다. 'delete' 는 재생 시작이 평균 10.0초,
- * 'off' 는 2.9초였다.
+ * 'off' 는 편성을 건드리지 않는다. 곡 전환이 2.7~3.1초로 균일하다.
+ * 대신 세션의 첫 재생에는 프리롤이 붙으므로 그때만 아래 값을 쓴다.
  */
 export const AD_BLOCK_MANIFEST_STRATEGY: AdManifestStrategy = 'off';
+
+/**
+ * 세션의 첫 재생에만 쓰는 방식.
+ *
+ * 유튜브는 첫 재생에만 프리롤을 붙인다. 실측(같은 5곡, 광고 시간 포함):
+ *   off   첫 곡 27.5초 / 이후 2.7~3.1초
+ *   empty 첫 곡  7.7초 / 이후 7.1~14.1초
+ * 그래서 첫 곡만 막고 그 뒤로는 푼다. 자세한 근거는 adPolicy.ts 참고.
+ */
+export const AD_BLOCK_FIRST_PLAY_STRATEGY: AdManifestStrategy = 'empty';
