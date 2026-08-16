@@ -12,3 +12,11 @@
  * 화면은 이만큼 + insets.bottom 을 비워 둬야 내용이 탭바 밑으로 들어가지 않는다.
  */
 export const TAB_BAR_HEIGHT = 56;
+
+/**
+ * 미니 플레이어가 콘텐츠 위를 덮는 높이.
+ *
+ * 탭바와 마찬가지로 absolute 로 떠 있어 레이아웃 공간을 차지하지 않는다.
+ * 목록 화면은 이만큼을 더 비워 둬야 마지막 항목이 가려지지 않는다.
+ */
+export const MINI_PLAYER_HEIGHT = 68;

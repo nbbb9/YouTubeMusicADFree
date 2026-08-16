@@ -2,7 +2,7 @@ import React from 'react';
 import {useWindowDimensions, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
-import {TAB_BAR_HEIGHT} from '@/design';
+import {SwipeUpArea, TAB_BAR_HEIGHT} from '@/design';
 import type {TrackState} from '@/types';
 
 import {AlbumArt} from '../components/AlbumArt';
@@ -16,6 +16,8 @@ interface PlayerScreenProps {
   onNext(): void;
   onPrev(): void;
   onSeek(seconds: number): void;
+  /** 앨범아트·배경을 위로 밀면 재생목록을 연다. */
+  onSwipeUp(): void;
 }
 
 /** 세로 모드 커버 한 변(pt). 화면 폭이 아무리 넓어도 이보다 크게 두지 않는다. */
@@ -37,11 +39,24 @@ export const PlayerScreen = (props: PlayerScreenProps) => {
   return width > height ? <LandscapeLayout {...props} /> : <PortraitLayout {...props} />;
 };
 
-const PortraitLayout = ({track, onToggle, onNext, onPrev, onSeek}: PlayerScreenProps) => (
+const PortraitLayout = ({
+  track,
+  onToggle,
+  onNext,
+  onPrev,
+  onSeek,
+  onSwipeUp,
+}: PlayerScreenProps) => (
   <View className="flex-1 items-center justify-center px-7">
-    <View className="mb-12" style={{width: PORTRAIT_ART_SIZE, height: PORTRAIT_ART_SIZE}}>
-      <AlbumArt uri={track.coverUrl} isLoading={track.isLoading} />
-    </View>
+    {/*
+      위로 미는 동작은 커버와 그 위쪽 여백에서만 받는다. 재생바와 컨트롤은
+      이 밖에 있어야 제스처가 버튼을 잡아먹지 않는다.
+    */}
+    <SwipeUpArea onSwipeUp={onSwipeUp} className="w-full items-center">
+      <View className="mb-12" style={{width: PORTRAIT_ART_SIZE, height: PORTRAIT_ART_SIZE}}>
+        <AlbumArt uri={track.coverUrl} isLoading={track.isLoading} />
+      </View>
+    </SwipeUpArea>
 
     {/*
       w-full 이 빠지면 안 된다. TrackHeadline 이 w-full 이라, 이 래퍼의 폭이
@@ -72,7 +87,14 @@ const PortraitLayout = ({track, onToggle, onNext, onPrev, onSeek}: PlayerScreenP
  * 커버는 크기를 숫자로 박지 않는다. 세로 여백을 꽉 채우고 aspectRatio 로 정사각을
  * 유지하게 두면, 기기 높이나 노치가 달라도 알아서 맞는다.
  */
-const LandscapeLayout = ({track, onToggle, onNext, onPrev, onSeek}: PlayerScreenProps) => {
+const LandscapeLayout = ({
+  track,
+  onToggle,
+  onNext,
+  onPrev,
+  onSeek,
+  onSwipeUp,
+}: PlayerScreenProps) => {
   const insets = useSafeAreaInsets();
 
   return (
@@ -85,9 +107,9 @@ const LandscapeLayout = ({track, onToggle, onNext, onPrev, onSeek}: PlayerScreen
         paddingLeft: insets.left + 32,
         paddingRight: insets.right + 32,
       }}>
-      <View className="h-full aspect-square">
+      <SwipeUpArea onSwipeUp={onSwipeUp} className="h-full aspect-square">
         <AlbumArt uri={track.coverUrl} isLoading={track.isLoading} />
-      </View>
+      </SwipeUpArea>
 
       <View className="flex-1 justify-center">
         <TrackHeadline track={track} align="left" />

@@ -1,12 +1,15 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {BackHandler, View} from 'react-native';
+import {BackHandler, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {HeadlessYoutubeCore, useYoutubeSession} from '@/core/youtube';
+import {MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT} from '@/design';
 import {AccountSheet} from '@/features/auth/components/AccountSheet';
 import {SignInOverlay} from '@/features/auth/components/SignInOverlay';
 import {LibraryScreen} from '@/features/library/screens/LibraryScreen';
 import {PlaylistDetailScreen} from '@/features/library/screens/PlaylistDetailScreen';
+import {MiniPlayer} from '@/features/player/components/MiniPlayer';
+import {PlaylistQueueSheet} from '@/features/player/components/PlaylistQueueSheet';
 import {PlayerScreen} from '@/features/player/screens/PlayerScreen';
 import type {AppTab, Playlist, PlaylistTrack} from '@/types';
 
@@ -33,6 +36,7 @@ export const AppShell = () => {
   /** 보관함 안에서 열어 본 재생목록. null 이면 목록 화면을 보여 준다. */
   const [openedPlaylist, setOpenedPlaylist] = useState<Playlist | null>(null);
   const [isAccountOpen, setAccountOpen] = useState(false);
+  const [isQueueOpen, setQueueOpen] = useState(false);
 
   /* 계정 전환은 팝업을 닫고 로그인 화면으로 넘긴다. 둘이 겹쳐 뜨면 안 된다. */
   const handleSwitchAccount = useCallback(() => {
@@ -61,12 +65,15 @@ export const AppShell = () => {
     [actions],
   );
 
-  /** 우측 재생 버튼 탭 — 첫 곡부터 재생하고 플레이어로 넘어간다. */
+  /*
+   * 재생을 걸어도 화면을 옮기지 않는다.
+   *
+   * 듣고 싶은 곡을 고른 것이지 화면을 바꾸고 싶었던 게 아니다. 보던 목록에
+   * 그대로 남아 이어서 고를 수 있어야 하고, 재생 상태는 아래 미니 플레이어가
+   * 계속 보여 준다.
+   */
   const handlePlayPlaylist = useCallback(
-    (playlist: Playlist) => {
-      actions.playPlaylist(playlist.id);
-      setTab('PLAYER');
-    },
+    (playlist: Playlist) => actions.playPlaylist(playlist.id),
     [actions],
   );
 
@@ -76,9 +83,20 @@ export const AppShell = () => {
         return;
       }
       actions.playTrack(track.videoId, openedPlaylist.id);
-      setTab('PLAYER');
     },
     [actions, openedPlaylist],
+  );
+
+  /**
+   * 재생목록 시트에서 곡을 고르면 그 목록 안에서 이어 재생하고 시트를 닫는다.
+   * 고르는 순간 볼일이 끝났는데 목록이 남아 있으면 한 번 더 닫아야 한다.
+   */
+  const handleSelectQueueTrack = useCallback(
+    (track: PlaylistTrack) => {
+      setQueueOpen(false);
+      actions.playTrack(track.videoId, state.playlistTracks?.playlistId ?? '');
+    },
+    [actions, state.playlistTracks],
   );
 
   /*
@@ -87,6 +105,7 @@ export const AppShell = () => {
    * 다른 앱과 같은 감각을 주려면 "한 단계씩 되돌아가기" 여야 한다.
    * 아무 데서나 앱이 꺼지면 재생 중이던 음악까지 같이 죽는다.
    *
+   *   재생목록 시트    -> 닫기
    *   계정 팝업        -> 닫기
    *   로그인 오버레이  -> 닫기
    *   재생목록 상세    -> 목록으로
@@ -97,6 +116,10 @@ export const AppShell = () => {
    */
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (isQueueOpen) {
+        setQueueOpen(false);
+        return true;
+      }
       if (isAccountOpen) {
         setAccountOpen(false);
         return true;
@@ -117,7 +140,7 @@ export const AppShell = () => {
     });
 
     return () => subscription.remove();
-  }, [state.isSignInVisible, isAccountOpen, tab, openedPlaylist, actions]);
+  }, [state.isSignInVisible, isAccountOpen, isQueueOpen, tab, openedPlaylist, actions]);
 
   const handlePlayAll = useCallback(() => {
     if (!openedPlaylist) {
@@ -126,6 +149,12 @@ export const AppShell = () => {
     actions.playPlaylist(openedPlaylist.id);
     setTab('PLAYER');
   }, [actions, openedPlaylist]);
+
+  /*
+   * 무언가를 고른 뒤부터 보인다. 아무것도 튼 적이 없으면 보여 줄 것이 없다.
+   * 플레이어 탭에서는 같은 내용이 크게 떠 있으므로 감춘다.
+   */
+  const showMiniPlayer = tab !== 'PLAYER' && !!state.track.videoId;
 
   const renderLibraryTab = () => {
     if (openedPlaylist) {
@@ -164,17 +193,39 @@ export const AppShell = () => {
         onSignInPress={actions.openSignIn}
       />
 
-      {tab === 'PLAYER' ? (
+      {/* 미니 플레이어는 absolute 로 떠 있으므로 그만큼 자리를 비워 준다. */}
+      <View className="flex-1" style={showMiniPlayer ? styles.withMiniPlayer : undefined}>
+        {tab === 'PLAYER' ? (
         <PlayerScreen
           track={state.track}
           onToggle={actions.toggle}
           onNext={actions.next}
           onPrev={actions.prev}
           onSeek={actions.seek}
+          onSwipeUp={() => setQueueOpen(true)}
         />
-      ) : (
-        renderLibraryTab()
-      )}
+        ) : (
+          renderLibraryTab()
+        )}
+      </View>
+
+      {/*
+        미니 플레이어. 전체 플레이어와 같은 track 하나를 읽으므로 두 화면이
+        어긋날 수 없다. 플레이어 탭에서는 같은 내용이 크게 떠 있으므로 감춘다.
+      */}
+      {showMiniPlayer ? (
+        <View
+          className="absolute left-0 right-0"
+          style={{bottom: insets.bottom + TAB_BAR_HEIGHT}}>
+          <MiniPlayer
+            track={state.track}
+            onExpand={() => setTab('PLAYER')}
+            onToggle={actions.toggle}
+            onNext={actions.next}
+            onPrev={actions.prev}
+          />
+        </View>
+      ) : null}
 
       <TabBar current={tab} bottomInset={insets.bottom} onSelect={handleTabSelect} />
 
@@ -191,6 +242,14 @@ export const AppShell = () => {
         <SignInOverlay topInset={insets.top} onClose={actions.closeSignIn} />
       ) : null}
 
+      <PlaylistQueueSheet
+        visible={isQueueOpen}
+        tracks={state.playlistTracks?.tracks ?? []}
+        currentVideoId={state.track.videoId}
+        onClose={() => setQueueOpen(false)}
+        onSelectTrack={handleSelectQueueTrack}
+      />
+
       <AccountSheet
         visible={isAccountOpen}
         profile={state.profile}
@@ -201,3 +260,7 @@ export const AppShell = () => {
     </View>
   );
 };
+
+const styles = StyleSheet.create({
+  withMiniPlayer: {paddingBottom: MINI_PLAYER_HEIGHT},
+});
