@@ -66,6 +66,16 @@ export class AdBlockScriptlet implements IScriptlet {
   var PRUNE_MANIFEST = MANIFEST_STRATEGY !== 'off';
   var blockedCount = 0;
 
+  function log(message) {
+    try {
+      if (window.ReactNativeWebView) {
+        window.ReactNativeWebView.postMessage(
+          JSON.stringify({ type: 'LOG', payload: '[AD] ' + String(message) })
+        );
+      }
+    } catch (e) {}
+  }
+
   function report() {
     try {
       if (window.ReactNativeWebView) {
@@ -276,6 +286,37 @@ export class AdBlockScriptlet implements IScriptlet {
     mutedByUs = false;
   }
 
+  /* 같은 광고에 대해 진단을 한 번만 남긴다. 감시가 100ms 마다 돌기 때문이다. */
+  var diagnosedAd = '';
+
+  function diagnose(stage, media, extra) {
+    var player = document.getElementById('movie_player');
+    var key = stage + '|' + (media ? Math.floor(media.duration || 0) : '-');
+    if (key === diagnosedAd) { return; }
+    diagnosedAd = key;
+
+    log(
+      stage +
+      ' cls=' + (player && player.className ? String(player.className).substring(0, 60) : '-') +
+      ' 길이=' + (media ? media.duration : '-') +
+      ' 위치=' + (media ? media.currentTime : '-') +
+      (extra ? ' ' + extra : '')
+    );
+  }
+
+  /*
+   * "지금 광고가 떠 있다"는 사실만 밖에 공개한다.
+   *
+   * 브릿지가 이 사실을 알아야 하는 이유: 광고가 뜨면 플레이어의 현재 영상은
+   * 광고 자체이고, 그 제목·아티스트는 사람이 읽을 값이 아니다(실측: 제목
+   * "YXKfHhqZ", ID "LtYl8CtL3PC"). 그걸 곡 정보인 양 화면에 올리면 안 된다.
+   *
+   * 함수 하나만 내놓고 서로의 내부는 모른 채로 둔다.
+   */
+  window.__YTM_AD_ACTIVE__ = function () {
+    try { return adOnScreen(); } catch (e) { return false; }
+  };
+
   window.__YTM_SKIP_AD__ = function () {
     var media = document.querySelector('video');
 
@@ -286,21 +327,40 @@ export class AdBlockScriptlet implements IScriptlet {
 
     silenceAd(media);
 
+    /*
+     * 스킵 버튼을 먼저 눌러 본다. 다만 눌렀다고 끝난 것으로 치면 안 된다 ——
+     * 버튼은 광고 시작과 동시에 DOM 에 들어오지만 몇 초 뒤에야 실제로 눌린다.
+     * 그때까지 클릭은 아무 일도 하지 않고, 여기서 돌아가 버리면 확실한 수단인
+     * "끝으로 밀기"를 영영 시도하지 않는다. 실측에서 15초·30초 광고가 그대로
+     * 흘러간 원인이 이것이었다.
+     */
     var skipButton = document.querySelector(SKIP_SELECTOR);
     if (skipButton) {
       try { skipButton.click(); } catch (e) {}
-      blockedCount++;
-      report();
-      return;
+      diagnose('스킵버튼클릭', media);
     }
 
-    /* 스킵 버튼이 없으면 광고 구간을 끝으로 밀어 버린다(파괴적이므로 위에서 이미 검증됨). */
+    /* 눌리든 안 눌리든, 광고 구간을 끝으로 밀어 확실히 끝낸다. */
     if (media && isFinite(media.duration) && media.duration > 0) {
+      var before = media.currentTime;
       try {
         media.currentTime = media.duration;   /* 광고 구간을 끝으로 밀어 즉시 종료 */
-        blockedCount++;
-        report();
       } catch (e) {}
+
+      /*
+       * 유튜브는 광고 중 탐색을 막는 경우가 있다. 그러면 위 대입이 조용히 무시되고
+       * 광고가 제 길이만큼 그대로 흘러간다. 먹혔는지 되읽어 확인한다.
+       */
+      diagnose(
+        media.currentTime > before + 1 ? '끝으로밀기-성공' : '끝으로밀기-무시됨',
+        media,
+        '이전=' + before
+      );
+
+      blockedCount++;
+      report();
+    } else {
+      diagnose('광고인데-길이없음', media);
     }
   };
 

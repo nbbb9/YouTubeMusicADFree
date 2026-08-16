@@ -163,9 +163,22 @@ export class BridgeScriptlet implements IScriptlet {
     return '';
   }
 
+  /*
+   * 유튜브 영상 ID 는 11자 고정([A-Za-z0-9_-]).
+   *
+   * 플레이어는 초기화 중에 이 형식이 아닌 값을 잠깐 내놓는다(실측: 'ux' 라는 ID 와
+   * 함께 'jb' 라는 제목이 딸려 왔다). 그걸 그대로 믿으면 화면에 정체불명의
+   * 문자열이 곡 제목처럼 뜬다. 그래서 값이 들어오는 지점마다 형식을 확인한다.
+   */
+  var VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+
+  function isValidVideoId(id) {
+    return typeof id === 'string' && VIDEO_ID_PATTERN.test(id);
+  }
+
   function rememberPlayerResponse(json) {
     var details = json && json.videoDetails;
-    if (!details || !details.videoId) { return; }
+    if (!details || !isValidVideoId(details.videoId)) { return; }
     var meta = {
       videoId: details.videoId,
       title: details.title || '',
@@ -1141,11 +1154,13 @@ export class BridgeScriptlet implements IScriptlet {
     try {
       if (player && typeof player.getVideoData === 'function') {
         var data = player.getVideoData();
-        if (data && data.video_id) { return data.video_id; }
+        if (data && isValidVideoId(data.video_id)) { return data.video_id; }
       }
     } catch (e) {}
+
     var match = window.location.href.match(/[?&]v=([^&]+)/);
-    return match ? match[1] : '';
+    var fromUrl = match ? match[1] : '';
+    return isValidVideoId(fromUrl) ? fromUrl : '';
   }
 
   function domText(selector) {
@@ -1165,14 +1180,55 @@ export class BridgeScriptlet implements IScriptlet {
       if (player && typeof player.getVideoData === 'function') { playerData = player.getVideoData(); }
     } catch (e) {}
 
-    var title = meta.title || (playerData && playerData.title) || domText('ytmusic-player-bar .title') || '';
-    var artist = meta.artist
-      || cleanArtist(playerData && playerData.author)
-      || domText('ytmusic-player-bar .byline')
-      || '';
+    /*
+     * 곡 정보를 내보내도 되는 상태인가.
+     *
+     *  - 어느 곡인지 확정되지 않았거나(videoId 없음)
+     *  - 지금 재생 중인 것이 광고이면
+     *
+     * 아무 이름도 내보내지 않는다. 빈 값이면 화면이 자기 안내문을 쓴다 ——
+     * 광고의 토큰 문자열을 곡 제목인 양 보여 주는 것보다 낫다.
+     */
+    var showingAd = false;
+    try {
+      showingAd = !!(window.__YTM_AD_ACTIVE__ && window.__YTM_AD_ACTIVE__());
+    } catch (e) {}
 
-    var cover = meta.coverUrl
-      || (videoId ? 'https://i.ytimg.com/vi/' + videoId + '/hqdefault.jpg' : '');
+    /*
+     * 이름을 붙여도 되는 조건.
+     *
+     *  - /watch 화면일 것. 이 앱이 곡을 트는 곳은 거기뿐이다. 보관함 화면에서도
+     *    플레이어가 광고 소재를 미리 물고 있어서 그럴듯한 ID 와 토큰 제목이
+     *    딸려 온다(실측: ID "ZHLe92VmAnM", 제목 "kyaNd5UA").
+     *  - 소리를 낼 미디어가 있을 것.
+     *  - 지금 나오는 게 광고가 아닐 것.
+     *
+     * 하나라도 아니면 빈 값을 내보내고, 화면이 자기 안내문을 쓴다.
+     */
+    var canName =
+      window.location.pathname === '/watch' && !!videoId && !!media && !showingAd;
+    var title = canName ? (meta.title || (playerData && playerData.title) || '') : '';
+    var artist = canName
+      ? (meta.artist || cleanArtist(playerData && playerData.author) || '')
+      : '';
+
+    /* 제목이 바뀔 때만, 어느 출처에서 온 값인지 남긴다. */
+    if (title !== lastTitleSeen) {
+      lastTitleSeen = title;
+      log(
+        '제목 출처 meta=' + JSON.stringify(meta.title || null) +
+        ' playerData=' + JSON.stringify((playerData && playerData.title) || null) +
+        ' 최종=' + JSON.stringify(title) +
+        ' videoId=' + JSON.stringify(videoId) +
+        ' 미디어=' + (media ? 'o' : 'x') +
+        ' 광고=' + showingAd
+      );
+    }
+
+    /* 커버도 같은 기준이다. 광고 썸네일을 앨범아트 자리에 올릴 이유가 없다. */
+    var cover = canName
+      ? (meta.coverUrl || 'https://i.ytimg.com/vi/' + videoId + '/hqdefault.jpg')
+      : '';
 
     var duration = 0;
     if (media && isFinite(media.duration) && media.duration > 0) {
@@ -1187,12 +1243,17 @@ export class BridgeScriptlet implements IScriptlet {
       isPlaying: !!(media && !media.paused && !media.ended && media.readyState > 2),
       position: media ? Math.floor(media.currentTime || 0) : 0,
       duration: duration,
-      /* 시작 대기 중이거나, 듣는 중에 버퍼링으로 끊겼거나. 둘 다 "소리가 없다". */
-      isLoading: isPreparing(videoId) || (userWantsPlayback && audio.stalled)
+      /*
+       * 시작 대기 중이거나, 버퍼링으로 끊겼거나, 광고가 지나가는 중이거나.
+       * 셋 다 "아직 듣고 싶은 소리가 나오지 않는다".
+       */
+      isLoading: isPreparing(videoId) || (userWantsPlayback && audio.stalled) ||
+        (userWantsPlayback && showingAd)
     };
   }
 
   var lastLoggedTrack = '';
+  var lastTitleSeen = null;
 
   function emitTrack(force) {
     if (!onYouTube()) { return; }

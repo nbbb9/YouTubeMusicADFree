@@ -75,6 +75,13 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
   const player = {classList: {contains: (name: string) => name === 'ad-showing'}};
   /** 광고 UI 가 DOM 에 실제로 있는지 (클래스만 남은 상황과 구분하기 위함) */
   let adUiPresent = true;
+  /**
+   * 스킵 버튼이 DOM 에 있는지.
+   *
+   * 버튼은 광고 시작과 동시에 들어오지만 몇 초 뒤에야 실제로 눌린다. 그 사이의
+   * 클릭은 아무 일도 하지 않는다 —— 그래서 click() 은 일부러 아무것도 안 한다.
+   */
+  let skipButtonPresent = false;
 
   const boot = (options: {manifestStrategy?: 'empty' | 'delete' | 'off'} = {}) => {
     const context = createSandbox({
@@ -85,7 +92,7 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
         getElementById: (id: string) => (id === '__ytm_adblock_css__' ? null : player),
         querySelector: (selector: string) => {
           if (selector.startsWith('.ytp-ad-skip-button')) {
-            return adUiPresent ? null : null; // 스킵 버튼은 없는 상황을 가정
+            return skipButtonPresent ? {click: () => {}} : null;
           }
           if (selector.startsWith('.ytp-ad-player-overlay')) {
             return adUiPresent ? {} : null; // 실제 광고 UI 존재 여부
@@ -256,6 +263,22 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
     adUiPresent = true;
   });
 
+  it('스킵 버튼이 있어도 끝으로 밀기를 건너뛰지 않는다', () => {
+    /*
+     * 버튼은 광고 시작과 동시에 DOM 에 들어오지만 몇 초 뒤에야 눌린다.
+     * 눌렀다고 끝난 것으로 치고 돌아가면 광고가 제 길이만큼 그대로 흘러간다.
+     */
+    adUiPresent = true;
+    skipButtonPresent = true;
+    const {sandbox} = boot();
+    media.currentTime = 0;
+
+    sandbox.window.__YTM_SKIP_AD__();
+
+    expect(media.currentTime).toBe(30);
+    skipButtonPresent = false;
+  });
+
   it('광고 UI 없이 클래스만 남았으면 곡을 건드리지 않는다', () => {
     adUiPresent = false;
     const {sandbox} = boot();
@@ -278,6 +301,19 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
 describe('BridgeScriptlet', () => {
   const boot = (pathname = '/feed/playlists', initialData?: unknown) => {
     const pushedUrls: string[] = [];
+    /*
+     * 매번 새 객체를 돌려주면 스크립트가 "미디어가 갈렸다"고 보고 매 틱 다시
+     * 바인딩한다. 실제 DOM 처럼 같은 엘리먼트를 유지한다.
+     */
+    const mediaStub = {
+      duration: 0,
+      currentTime: 0,
+      paused: true,
+      ended: false,
+      readyState: 0,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
     /** spaNavigate 가 만든 <a>. 어디로 가려 했는지 확인하는 유일한 창구다. */
     const navLinks: Array<{href?: string}> = [];
     const context = createSandbox({
@@ -286,7 +322,12 @@ describe('BridgeScriptlet', () => {
         documentElement: {appendChild: () => {}},
         body: {appendChild: () => {}},
         getElementById: () => null,
-        querySelector: () => null,
+        /*
+         * 미디어 엘리먼트는 있는 것으로 둔다. 곡 이름을 내보내려면 "소리를 낼
+         * 물건이 있다"는 조건이 필요한데, 실제로 /player 응답이 올 무렵이면
+         * 플레이어가 이미 만들어져 있다.
+         */
+        querySelector: (selector: string) => (selector === 'video' ? mediaStub : null),
         querySelectorAll: () => [],
         createElement: () => {
           const el: any = {style: {}, dispatchEvent: () => {}, parentNode: null};
@@ -368,7 +409,7 @@ describe('BridgeScriptlet', () => {
    * 플레이어와 미디어 엘리먼트가 살아 있는 /watch 상태.
    * 재생 위치 보정처럼 "실제로 소리가 나는 중"이어야 검증되는 것들에 쓴다.
    */
-  const bootWithPlayer = (videoId = 'abc123') => {
+  const bootWithPlayer = (videoId = 'abc123XYZ01', playerTitle = '플레이어가 준 제목') => {
     const seekCalls: number[] = [];
     /* 스크립트가 실제로 등록한 리스너. 테스트는 이걸 통해서만 이벤트를 흘린다. */
     const listeners: Record<string, Array<(event: any) => void>> = {};
@@ -391,7 +432,7 @@ describe('BridgeScriptlet', () => {
     const fireMedia = (type: string) => (listeners[type] ?? []).forEach(fn => fn({type}));
     const player = {
       className: '',
-      getVideoData: () => ({video_id: videoId, title: '', author: ''}),
+      getVideoData: () => ({video_id: videoId, title: playerTitle, author: '채널'}),
       seekTo: (seconds: number) => seekCalls.push(seconds),
       playVideo: () => {
         media.paused = false;
@@ -441,13 +482,15 @@ describe('BridgeScriptlet', () => {
     };
 
     let playlistPageHtml = '';
+    let jsonBody: any = {};
     const requests: Array<{url: string; init: any}> = [];
     context.sandbox.fetch = (url: string, init: any) => {
       requests.push({url, init});
       return Promise.resolve({
         ok: true,
         status: 200,
-        json: () => Promise.resolve({}),
+        clone: () => ({json: () => Promise.resolve(JSON.parse(JSON.stringify(jsonBody)))}),
+        json: () => Promise.resolve(jsonBody),
         text: () => Promise.resolve(playlistPageHtml),
       });
     };
@@ -483,6 +526,13 @@ describe('BridgeScriptlet', () => {
       await new Promise<void>(resolve => setTimeout(resolve, 40));
     };
 
+    /** 페이지가 스스로 부른 것처럼 응답을 흘려 넣는다(브릿지의 fetch 도청 경로). */
+    const respondWith = async (url: string, body: any) => {
+      jsonBody = body;
+      context.sandbox.window.fetch(url);
+      await new Promise<void>(resolve => setTimeout(resolve, 10));
+    };
+
     /** InnerTube 로 나간 호출만 추린다. */
     const innertubeCalls = () =>
       requests
@@ -501,6 +551,7 @@ describe('BridgeScriptlet', () => {
       tick,
       fireMedia,
       requests,
+      respondWith,
       loadPlaylist,
       innertubeCalls,
     };
@@ -580,7 +631,8 @@ describe('BridgeScriptlet', () => {
   });
 
   it('player 응답에서 곡 정보를 뽑고 "- Topic" 접미사를 정리한다', async () => {
-    const {posted, respondWith} = boot();
+    /* 곡 이름은 /watch 에서만 내보낸다. player 응답이 오는 실제 맥락도 그곳이다. */
+    const {posted, respondWith} = boot('/watch');
 
     await respondWith('https://www.youtube.com/youtubei/v1/player', {
       videoDetails: {
@@ -680,7 +732,7 @@ describe('BridgeScriptlet', () => {
     it('곡을 고르면 t=0 을 붙여 언제나 처음부터 튼다', () => {
       const {sandbox, navLinks} = boot('/watch');
 
-      sandbox.window.__YTM.playTrack('abc123', 'PLxyz');
+      sandbox.window.__YTM.playTrack('abc123XYZ01', 'PLxyz');
 
       const path = requestedPath(navLinks);
       expect(path).toContain('v=abc123');
@@ -701,7 +753,7 @@ describe('BridgeScriptlet', () => {
     it('이어보기 위치에서 시작하면 처음으로 되돌린다', () => {
       const {sandbox, seekCalls, media, tick} = bootWithPlayer();
 
-      sandbox.window.__YTM.playTrack('abc123', '');
+      sandbox.window.__YTM.playTrack('abc123XYZ01', '');
       /* 유튜브가 t=0 을 무시하고 저장된 위치에서 열었다. */
       media.currentTime = 1800;
       tick();
@@ -712,7 +764,7 @@ describe('BridgeScriptlet', () => {
     it('처음부터 흐르고 있으면 건드리지 않는다', () => {
       const {sandbox, seekCalls, media, tick} = bootWithPlayer();
 
-      sandbox.window.__YTM.playTrack('abc123', '');
+      sandbox.window.__YTM.playTrack('abc123XYZ01', '');
       media.currentTime = 1;
       media.paused = false;
       tick();
@@ -726,13 +778,117 @@ describe('BridgeScriptlet', () => {
     it('사용자가 직접 옮긴 위치는 되돌리지 않는다', () => {
       const {sandbox, seekCalls, media, tick} = bootWithPlayer();
 
-      sandbox.window.__YTM.playTrack('abc123', '');
+      sandbox.window.__YTM.playTrack('abc123XYZ01', '');
       /* 곡이 물리기도 전에 사용자가 재생바를 끌어 옮겼다. */
       sandbox.window.__YTM.seek(1200);
       media.currentTime = 1200;
       tick();
 
       expect(seekCalls).toEqual([1200]);
+    });
+  });
+
+  describe('메타데이터 위생', () => {
+    it('영상 ID 형식이 아니면 제목을 내보내지 않는다', () => {
+      /*
+       * 플레이어는 초기화 중에 형식에 맞지 않는 ID 와 함께 엉뚱한 제목을 잠깐
+       * 내놓는다. 그걸 그대로 흘리면 화면에 정체불명의 문자열이 곡 제목처럼 뜬다.
+       */
+      const {posted, tick} = bootWithPlayer('ux', '정체불명의 문자열');
+
+      tick();
+
+      const titles = messagesOfType(posted, 'TRACK').map(m => m.payload.title);
+      expect(titles.every(t => t === '')).toBe(true);
+    });
+
+    it('형식에 맞는 ID 면 제목을 정상적으로 내보낸다', async () => {
+      const {posted, respondWith, tick} = bootWithPlayer('abc123XYZ01');
+
+      await respondWith('https://www.youtube.com/youtubei/v1/player', {
+        videoDetails: {videoId: 'abc123XYZ01', title: '진짜 제목', author: '채널'},
+      });
+      tick();
+
+      expect(messagesOfType(posted, 'TRACK').map(m => m.payload.title).pop()).toBe('진짜 제목');
+    });
+
+    it('재생할 미디어가 없으면 이름을 내보내지 않는다', async () => {
+      const {sandbox, posted, respondWith, tick} = bootWithPlayer('kpi7uvB1zo3', 'iVklgHGM');
+      sandbox.document.querySelector = () => null; // 미디어 엘리먼트가 아직 없다
+
+      await respondWith('https://www.youtube.com/youtubei/v1/player', {
+        videoDetails: {videoId: 'kpi7uvB1zo3', title: 'iVklgHGM', author: '?'},
+      });
+      tick();
+
+      const titles = messagesOfType(posted, 'TRACK').map(m => m.payload.title);
+      expect(titles.every(t => t === '')).toBe(true);
+    });
+
+    it('/watch 가 아니면 이름을 내보내지 않는다', async () => {
+      /*
+       * 보관함 화면에서도 플레이어가 광고 소재를 미리 물고 있어서 그럴듯한 ID 와
+       * 토큰 제목이 딸려 온다. 이 앱이 곡을 트는 곳은 /watch 뿐이다.
+       */
+      const {sandbox, posted, respondWith, tick} = bootWithPlayer('ZHLe92VmAnM', 'kyaNd5UA');
+      sandbox.location.pathname = '/feed/playlists';
+
+      await respondWith('https://www.youtube.com/youtubei/v1/player', {
+        videoDetails: {videoId: 'ZHLe92VmAnM', title: 'kyaNd5UA', author: '?'},
+      });
+      tick();
+
+      const titles = messagesOfType(posted, 'TRACK').map(m => m.payload.title);
+      expect(titles.every(t => t === '')).toBe(true);
+    });
+
+    it('광고가 떠 있으면 그 제목을 곡 정보로 내보내지 않는다', async () => {
+      /*
+       * 광고가 뜨면 플레이어의 현재 영상은 광고 자체다. 그 제목은 사람이 읽을
+       * 값이 아니므로(토큰 문자열) 화면에 올리면 안 된다.
+       */
+      const {sandbox, posted, respondWith, tick} = bootWithPlayer('LtYl8CtL3PC', 'YXKfHhqZ');
+      sandbox.window.__YTM_AD_ACTIVE__ = () => true;
+
+      await respondWith('https://www.youtube.com/youtubei/v1/player', {
+        videoDetails: {videoId: 'LtYl8CtL3PC', title: 'YXKfHhqZ', author: '?'},
+      });
+      tick();
+
+      const last = messagesOfType(posted, 'TRACK').pop();
+      expect(last!.payload.title).toBe('');
+      expect(last!.payload.artist).toBe('');
+      expect(last!.payload.coverUrl).toBe('');
+    });
+
+    it('광고가 지나가면 원래 곡 정보를 다시 내보낸다', async () => {
+      const {sandbox, posted, respondWith, tick} = bootWithPlayer('abc123XYZ01', '진짜 제목');
+      let adActive = true;
+      sandbox.window.__YTM_AD_ACTIVE__ = () => adActive;
+
+      await respondWith('https://www.youtube.com/youtubei/v1/player', {
+        videoDetails: {videoId: 'abc123XYZ01', title: '진짜 제목', author: '채널'},
+      });
+      tick();
+      expect(messagesOfType(posted, 'TRACK').pop()!.payload.title).toBe('');
+
+      adActive = false;
+      tick();
+
+      expect(messagesOfType(posted, 'TRACK').pop()!.payload.title).toBe('진짜 제목');
+    });
+
+    it('형식에 맞지 않는 ID 의 player 응답은 기억하지 않는다', async () => {
+      const {posted, respondWith, tick} = bootWithPlayer('abc123XYZ01');
+
+      await respondWith('https://www.youtube.com/youtubei/v1/player', {
+        videoDetails: {videoId: 'ux', title: 'jb', author: '?'},
+      });
+      tick();
+
+      const titles = messagesOfType(posted, 'TRACK').map(m => m.payload.title);
+      expect(titles.includes('jb')).toBe(false);
     });
   });
 
@@ -743,7 +899,7 @@ describe('BridgeScriptlet', () => {
     it('재생 중으로 바뀌어도 위치가 안 늘면 아직 로딩이다 (버퍼링)', () => {
       const {sandbox, posted, media, tick} = bootWithPlayer();
 
-      sandbox.window.__YTM.playTrack('abc123', '');
+      sandbox.window.__YTM.playTrack('abc123XYZ01', '');
       /* 플레이어는 재생 상태로 들어갔지만 소리는 아직 안 난다. */
       media.paused = false;
       media.currentTime = 0;
@@ -756,7 +912,7 @@ describe('BridgeScriptlet', () => {
     it('위치가 실제로 전진하면 로딩을 걷는다', () => {
       const {sandbox, posted, media, tick} = bootWithPlayer();
 
-      sandbox.window.__YTM.playTrack('abc123', '');
+      sandbox.window.__YTM.playTrack('abc123XYZ01', '');
       media.paused = false;
       media.currentTime = 0;
       tick();
@@ -769,7 +925,7 @@ describe('BridgeScriptlet', () => {
     it('듣는 도중 버퍼링으로 끊기면 다시 로딩으로 돌아간다', () => {
       const {sandbox, posted, media, tick, fireMedia} = bootWithPlayer();
 
-      sandbox.window.__YTM.playTrack('abc123', '');
+      sandbox.window.__YTM.playTrack('abc123XYZ01', '');
       media.paused = false;
       media.currentTime = 10;
       tick();
@@ -787,7 +943,7 @@ describe('BridgeScriptlet', () => {
       const {sandbox, posted, media, tick} = bootWithPlayer();
 
       /* 먼저 정상 재생 상태를 만든다. */
-      sandbox.window.__YTM.playTrack('abc123', '');
+      sandbox.window.__YTM.playTrack('abc123XYZ01', '');
       media.paused = false;
       media.currentTime = 10;
       tick();
@@ -805,7 +961,7 @@ describe('BridgeScriptlet', () => {
     it('이전도 마찬가지다', () => {
       const {sandbox, posted, media, tick} = bootWithPlayer();
 
-      sandbox.window.__YTM.playTrack('abc123', '');
+      sandbox.window.__YTM.playTrack('abc123XYZ01', '');
       media.paused = false;
       media.currentTime = 10;
       tick();
@@ -821,8 +977,8 @@ describe('BridgeScriptlet', () => {
 
   describe('다음 곡 미리 받기', () => {
     it('소리가 나기 시작한 뒤에 다음 곡의 player 응답을 미리 받는다', async () => {
-      const {sandbox, media, tick, loadPlaylist, innertubeCalls} = bootWithPlayer('v1');
-      await loadPlaylist('PLxyz', ['v1', 'v2', 'v3']);
+      const {sandbox, media, tick, loadPlaylist, innertubeCalls} = bootWithPlayer('vid0000001A');
+      await loadPlaylist('PLxyz', ['vid0000001A', 'vid0000002B', 'vid0000003C']);
       sandbox.location.search = '?v=v1&list=PLxyz';
 
       /* 아직 소리가 안 난다 → 지금 곡을 늦출 수 있으므로 아무것도 안 한다. */
@@ -838,12 +994,12 @@ describe('BridgeScriptlet', () => {
       tick();
       await new Promise<void>(resolve => setTimeout(resolve, 40));
 
-      expect(innertubeCalls()).toEqual([{endpoint: 'player', target: 'v2'}]);
+      expect(innertubeCalls()).toEqual([{endpoint: 'player', target: 'vid0000002B'}]);
     });
 
     it('같은 곡을 듣는 동안 반복해서 요청하지 않는다', async () => {
-      const {sandbox, media, tick, loadPlaylist, innertubeCalls} = bootWithPlayer('v1');
-      await loadPlaylist('PLxyz', ['v1', 'v2']);
+      const {sandbox, media, tick, loadPlaylist, innertubeCalls} = bootWithPlayer('vid0000001A');
+      await loadPlaylist('PLxyz', ['vid0000001A', 'vid0000002B']);
       sandbox.location.search = '?v=v1&list=PLxyz';
 
       media.paused = false;
@@ -857,8 +1013,8 @@ describe('BridgeScriptlet', () => {
     });
 
     it('마지막 곡이면 받을 것이 없다', async () => {
-      const {sandbox, media, tick, loadPlaylist, innertubeCalls} = bootWithPlayer('v2');
-      await loadPlaylist('PLxyz', ['v1', 'v2']);
+      const {sandbox, media, tick, loadPlaylist, innertubeCalls} = bootWithPlayer('vid0000002B');
+      await loadPlaylist('PLxyz', ['vid0000001A', 'vid0000002B']);
       sandbox.location.search = '?v=v2&list=PLxyz';
 
       media.paused = false;
