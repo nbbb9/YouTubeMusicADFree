@@ -1082,6 +1082,10 @@ export class BridgeScriptlet implements IScriptlet {
     readLoggedOutFlag(data);
     if (isBrowseRequest(url)) { diag.browseSeen++; }
     if (isPlayerRequest(url)) {
+      if (!firstPlayerSeen) {
+        firstPlayerSeen = true;
+        log('첫 player 응답 관측 (차단 준비=' + (!!window.__YTM_AD_ACTIVE__) + ')');
+      }
       rememberPlayerResponse(data);
       emitTrack(true);
       return;
@@ -1241,6 +1245,7 @@ export class BridgeScriptlet implements IScriptlet {
   }
 
   var lastLoggedTrack = '';
+  var firstPlayerSeen = false;
 
   function emitTrack(force) {
     if (!onYouTube()) { return; }

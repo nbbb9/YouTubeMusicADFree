@@ -16,7 +16,13 @@ export interface StartupProfile {
   label: string;
   /** 선택 -> 미디어가 붙어 길이를 알게 되기까지(ms). 페이지·플레이어 준비 구간. */
   toMediaMs: number | null;
-  /** 선택 -> 실제로 소리가 나기까지(ms). */
+  /**
+   * 선택 -> 듣고 싶은 소리가 실제로 나기까지(ms).
+   *
+   * "미디어가 재생 중"만으로는 부족하다. 프리롤 광고가 흐르는 동안에도 미디어는
+   * 재생 중이고(우리가 음소거해 두었을 뿐) 그걸 시작으로 세면 체감과 어긋난다.
+   * 웹뷰가 광고·버퍼링을 포함해 계산해 주는 isLoading 이 걷힐 때를 기준으로 삼는다.
+   */
   toSoundMs: number | null;
   /** 이 사이에 브릿지가 다시 떴는가(= 문서를 다시 받았는가). */
   reloaded: boolean;
@@ -95,7 +101,11 @@ export class PlaybackStartupProfiler {
       this.mediaAt = this.now();
     }
 
-    if (!track.isPlaying) {
+    /*
+     * 광고가 지나가는 중이거나 버퍼링 중이면 아직이다.
+     * isLoading 은 웹뷰가 그 둘을 포함해 계산해 준다.
+     */
+    if (!track.isPlaying || track.isLoading) {
       return;
     }
 

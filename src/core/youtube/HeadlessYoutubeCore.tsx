@@ -17,11 +17,15 @@ import type {
 } from '@/types';
 
 import {parseWebMessage} from './messageParser';
+import {AdBlockScriptlet, BridgeScriptlet} from './scriptlets';
+import type {AdManifestStrategy} from './scriptlets';
 import {evaluateInWebViews} from './nativeWebView';
 import {ScriptletRegistry} from './scriptlets';
 import {GoogleAuthUserAgentProvider} from './userAgent';
 
 export interface HeadlessYoutubeCoreProps {
+  /** 광고 편성 처리 방식. 바뀌면 다음 문서 로드부터 적용된다. */
+  adManifestStrategy: AdManifestStrategy;
   /** true 면 로그인용으로 전면에 노출된다. 평소에는 화면 밖에서 오디오만 담당. */
   visible: boolean;
   /** 노출 시 상단 헤더에 가려지지 않도록 비워 둘 높이(px). */
@@ -56,6 +60,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
       onDiagnostics,
       onNavigate,
       onReady,
+      adManifestStrategy,
     },
     ref,
   ) => {
@@ -66,7 +71,19 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
      * 로그인 여부가 바로 드러나고, 앱이 첫 화면에서 필요로 하는 데이터이기도 하다.
      */
     const source = useMemo(() => ({uri: YT_LIBRARY_URL}), []);
-    const scriptlets = useMemo(() => new ScriptletRegistry(), []);
+    /*
+     * 광고 편성 방식이 바뀌면 주입 내용도 새로 만든다.
+     * 다음 문서 로드부터 적용된다 —— 곡을 고를 때마다 문서를 다시 받으므로
+     * 첫 곡이 끝나고 방식이 바뀌면 그 다음 곡에 곧바로 반영된다.
+     */
+    const scriptlets = useMemo(
+      () =>
+        new ScriptletRegistry([
+          new AdBlockScriptlet({manifestStrategy: adManifestStrategy}),
+          new BridgeScriptlet(),
+        ]),
+      [adManifestStrategy],
+    );
     const userAgents = useMemo(() => new GoogleAuthUserAgentProvider(), []);
 
     /*

@@ -18,7 +18,10 @@ import type {
 } from '@/types';
 
 import type {HeadlessYoutubeCoreProps} from './HeadlessYoutubeCore';
+import {AdStrategyPolicy} from './adPolicy';
 import {PlaybackStartupProfiler, formatStartupProfile} from './playbackTelemetry';
+import {AD_BLOCK_FIRST_PLAY_STRATEGY, AD_BLOCK_MANIFEST_STRATEGY} from '@/config';
+import type {AdManifestStrategy} from './scriptlets';
 import {
   ensureNotificationPermission,
   stopPlaybackService,
@@ -98,6 +101,17 @@ export function useYoutubeSession(): YoutubeSession {
    * 시작 구간 계측. 관찰만 하고 재생에는 일절 손대지 않는다.
    * 웹뷰가 아니라 앱 쪽에 두는 이유는 playbackTelemetry.ts 주석 참고.
    */
+  /*
+   * 광고 편성 방식. 첫 곡에만 막고 그 뒤로는 푼다(근거는 adPolicy.ts).
+   * 방식이 바뀌면 주입 내용이 새로 만들어져야 하므로 상태로 들고 있는다.
+   */
+  const adPolicyRef = useRef(
+    new AdStrategyPolicy(AD_BLOCK_FIRST_PLAY_STRATEGY, AD_BLOCK_MANIFEST_STRATEGY),
+  );
+  const [adManifestStrategy, setAdManifestStrategy] = useState<AdManifestStrategy>(
+    adPolicyRef.current.current(),
+  );
+
   const profilerRef = useRef(
     new PlaybackStartupProfiler(startup => {
       if (__DEV__) {
@@ -155,6 +169,10 @@ export function useYoutubeSession(): YoutubeSession {
   useEffect(() => {
     /* 계측은 트랙 상태 변화를 그대로 받아 스스로 관문을 판정한다. */
     profilerRef.current.observe(track);
+
+    if (adPolicyRef.current.observe(track)) {
+      setAdManifestStrategy(adPolicyRef.current.current());
+    }
 
     if (track.isPlaying) {
       endStartGrace();
@@ -458,6 +476,7 @@ export function useYoutubeSession(): YoutubeSession {
       onDiagnostics: setDiagnostics,
       onNavigate: handleNavigate,
       onReady: handleReady,
+      adManifestStrategy,
     }),
     [
       isSignInVisible,
@@ -466,6 +485,7 @@ export function useYoutubeSession(): YoutubeSession {
       handlePlaylistTracks,
       handleNavigate,
       handleReady,
+      adManifestStrategy,
     ],
   );
 

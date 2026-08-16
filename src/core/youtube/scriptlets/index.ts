@@ -1,4 +1,4 @@
-import {AD_BLOCK_MANIFEST_STRATEGY} from '@/config';
+import {AD_BLOCK_FIRST_PLAY_STRATEGY} from '@/config';
 
 import {AdBlockScriptlet} from './AdBlockScriptlet';
 import {BridgeScriptlet} from './BridgeScriptlet';
@@ -23,7 +23,7 @@ export class ScriptletRegistry {
 
   constructor(
     scriptlets: readonly IScriptlet[] = [
-      new AdBlockScriptlet({manifestStrategy: AD_BLOCK_MANIFEST_STRATEGY}),
+      new AdBlockScriptlet({manifestStrategy: AD_BLOCK_FIRST_PLAY_STRATEGY}),
       new BridgeScriptlet(),
     ],
   ) {
