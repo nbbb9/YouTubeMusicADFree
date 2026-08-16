@@ -18,6 +18,7 @@ import type {
 } from '@/types';
 
 import type {HeadlessYoutubeCoreProps} from './HeadlessYoutubeCore';
+import {PlaybackStartupProfiler, formatStartupProfile} from './playbackTelemetry';
 import {
   ensureNotificationPermission,
   resumeWebViews,
@@ -89,6 +90,26 @@ export function useYoutubeSession(): YoutubeSession {
   const actionsRef = useRef<YoutubeSessionActions | null>(null);
 
   const [track, setTrack] = useState<TrackState>(EMPTY_TRACK);
+  /* 콜백이 만들어진 시점의 값에 갇히지 않도록 최신 트랙을 따로 들고 있는다. */
+  const trackRef = useRef<TrackState>(EMPTY_TRACK);
+  trackRef.current = track;
+
+  /*
+   * 시작 구간 계측. 관찰만 하고 재생에는 일절 손대지 않는다.
+   * 웹뷰가 아니라 앱 쪽에 두는 이유는 playbackTelemetry.ts 주석 참고.
+   */
+  const profilerRef = useRef(
+    new PlaybackStartupProfiler(startup => {
+      if (__DEV__) {
+        console.log(`[YTM] ${formatStartupProfile(startup)}`);
+      }
+    }),
+  );
+
+  /** 곡을 새로 고르는 모든 갈래가 거친다. 계측의 시작점. */
+  const beginStartupProfile = useCallback((expectedVideoId: string) => {
+    profilerRef.current.start(expectedVideoId, trackRef.current.videoId);
+  }, []);
   const [profile, setProfile] = useState<UserProfile>(EMPTY_PROFILE);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [isLibraryLoading, setLibraryLoading] = useState(false);
@@ -107,6 +128,14 @@ export function useYoutubeSession(): YoutubeSession {
    */
   const [isStarting, setStarting] = useState(false);
 
+  const endStartGrace = useCallback(() => {
+    setStarting(false);
+    if (startGraceTimer.current) {
+      clearTimeout(startGraceTimer.current);
+      startGraceTimer.current = null;
+    }
+  }, []);
+
   const beginStartGrace = useCallback(() => {
     setStarting(true);
     if (startGraceTimer.current) {
@@ -114,6 +143,23 @@ export function useYoutubeSession(): YoutubeSession {
     }
     startGraceTimer.current = setTimeout(() => setStarting(false), PLAYBACK_START_GRACE_MS);
   }, []);
+
+  /*
+   * 소리가 실제로 나기 시작하면 그때 표시를 걷는다.
+   *
+   * 시간만 보고 걷으면 안 된다. 페이지가 통째로 다시 로드되는 경우(전체 로드,
+   * 안드로이드의 렌더러 회수) 웹뷰 안의 준비 상태가 통째로 사라져 isLoading 이
+   * false 로 돌아오는데, 그 순간 표시를 걷으면 아직 조용한 화면에 정지 상태만
+   * 남는다 —— 그게 "로딩은 끝났는데 재생이 안 된다"로 보인다.
+   */
+  useEffect(() => {
+    /* 계측은 트랙 상태 변화를 그대로 받아 스스로 관문을 판정한다. */
+    profilerRef.current.observe(track);
+
+    if (track.isPlaying) {
+      endStartGrace();
+    }
+  }, [track, endStartGrace]);
 
   useEffect(
     () => () => {
@@ -123,6 +169,12 @@ export function useYoutubeSession(): YoutubeSession {
     },
     [],
   );
+
+  /*
+   * "사용자가 재생을 원하는가"는 앱이 들고 있어야 한다. 웹뷰가 보고하는 isPlaying 은
+   * 백그라운드에서 갱신이 멈추고, 페이지가 다시 로드되면 아예 초기화된다.
+   */
+  const wantsPlaybackRef = useRef(false);
 
   const clearLibraryTimer = useCallback(() => {
     if (libraryTimer.current) {
@@ -173,6 +225,17 @@ export function useYoutubeSession(): YoutubeSession {
 
   const handleReady = useCallback(() => {
     controllerRef.current?.resync();
+    /* 브릿지가 새로 떴다 = 문서를 다시 받았다. 계측에 그 사실을 남긴다. */
+    profilerRef.current.noteReload();
+
+    /*
+     * 페이지가 통째로 다시 로드되면 웹뷰 안의 "재생하고 싶다"는 의도가 초기화된다.
+     * 재생 의도는 앱이 들고 있으므로 여기서 곧바로 다시 알려 준다 ——
+     * 주기적인 nudge 를 기다리면 최대 4초를 그냥 흘려보낸다.
+     */
+    if (wantsPlaybackRef.current) {
+      controllerRef.current?.nudge();
+    }
   }, []);
 
   /*
@@ -203,8 +266,6 @@ export function useYoutubeSession(): YoutubeSession {
    * "사용자가 재생을 원하는가"는 앱이 들고 있어야 한다. 웹뷰가 보고하는
    * isPlaying 은 백그라운드에서 갱신이 멈추므로 판단 근거가 될 수 없다.
    */
-  const wantsPlaybackRef = useRef(false);
-
   useEffect(() => {
     const timer = setInterval(() => {
       if (!wantsPlaybackRef.current) {
@@ -307,14 +368,24 @@ export function useYoutubeSession(): YoutubeSession {
       /* 재생/정지 의도는 여기서만 바뀐다. 백그라운드 복구가 이 값을 본다. */
       toggle: () => {
         wantsPlaybackRef.current = !wantsPlaybackRef.current;
+        /* 사용자가 직접 멈추거나 재개했다. 시작 대기 표시는 더 이상 의미가 없다. */
+        endStartGrace();
         controllerRef.current?.toggle();
       },
+      /*
+       * 이전/다음도 곡을 새로 시작하는 행위다. 재생목록에서 고를 때와 똑같이
+       * 준비 표시를 열어 준다 —— 누른 즉시 화면이 반응해야 멈춘 것처럼 보이지 않는다.
+       */
       next: () => {
         wantsPlaybackRef.current = true;
+        beginStartGrace();
+        beginStartupProfile('');
         controllerRef.current?.next();
       },
       prev: () => {
         wantsPlaybackRef.current = true;
+        beginStartGrace();
+        beginStartupProfile('');
         controllerRef.current?.prev();
       },
       /*
@@ -325,19 +396,21 @@ export function useYoutubeSession(): YoutubeSession {
       playPlaylist: playlistId => {
         wantsPlaybackRef.current = true;
         beginStartGrace();
+        beginStartupProfile('');
         controllerRef.current?.playPlaylist(playlistId);
       },
       openPlaylist,
       playTrack: (videoId, playlistId) => {
         wantsPlaybackRef.current = true;
         beginStartGrace();
+        beginStartupProfile(videoId);
         controllerRef.current?.playTrack(videoId, playlistId);
       },
       refreshLibrary,
       openSignIn,
       closeSignIn,
     }),
-    [beginStartGrace, openPlaylist, refreshLibrary, openSignIn, closeSignIn],
+    [beginStartGrace, endStartGrace, beginStartupProfile, openPlaylist, refreshLibrary, openSignIn, closeSignIn],
   );
 
   actionsRef.current = actions;

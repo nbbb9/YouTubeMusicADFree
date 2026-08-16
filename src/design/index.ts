@@ -3,6 +3,7 @@ export {CircleButton} from './components/CircleButton';
 export {MarqueeText} from './components/MarqueeText';
 export {PillButton} from './components/PillButton';
 export {ThemeIcon} from './components/ThemeIcon';
+export {TAB_BAR_HEIGHT} from './layout';
 export {useTheme} from './useTheme';
 export type {Theme} from './useTheme';
 export {dark, light, radius, spacing} from './tokens';

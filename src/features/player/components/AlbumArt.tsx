@@ -9,16 +9,22 @@ interface AlbumArtProps {
   isLoading?: boolean;
 }
 
-/** 커버가 없을 때도 레이아웃이 흔들리지 않도록 같은 크기의 자리를 유지한다. */
+/**
+ * 커버 이미지.
+ *
+ * 크기는 부모가 정한다. 세로는 정사각 288pt 를 박아 두고, 가로 모드는 화면 높이에
+ * 맞춰 늘어나야 해서 이쪽에 숫자를 가둬 두면 두 레이아웃 중 하나가 반드시 어긋난다.
+ * 커버가 없을 때도 같은 자리를 차지하므로 도착하는 순간 화면이 흔들리지 않는다.
+ */
 export const AlbumArt = ({uri, isLoading = false}: AlbumArtProps) => {
   const {colors} = useTheme();
 
   return (
-    <View className="w-72 h-72 rounded-art bg-surface overflow-hidden">
+    <View className="w-full h-full rounded-art bg-surface overflow-hidden">
       {uri ? (
         <Image
           source={{uri}}
-          className="w-72 h-72"
+          className="w-full h-full"
           resizeMode="cover"
           accessibilityIgnoresInvertColors
         />

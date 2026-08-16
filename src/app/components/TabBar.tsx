@@ -1,6 +1,7 @@
 import React from 'react';
 import {Text, TouchableOpacity, View} from 'react-native';
 
+import {TAB_BAR_HEIGHT} from '@/design';
 import type {AppTab} from '@/types';
 
 interface TabBarProps {
@@ -18,7 +19,7 @@ const TABS: ReadonlyArray<{key: AppTab; label: string}> = [
 export const TabBar = ({current, bottomInset, onSelect}: TabBarProps) => (
   <View
     className="absolute bottom-0 w-full flex-row justify-around items-start pt-3 bg-canvas border-t border-border"
-    style={{paddingBottom: bottomInset + 14}}>
+    style={{height: bottomInset + TAB_BAR_HEIGHT, paddingBottom: bottomInset}}>
     {TABS.map(({key, label}) => {
       const isActive = current === key;
 
