@@ -26,6 +26,8 @@ class AppPreferencesModule(
      */
     override fun getConstants(): Map<String, Any> = mapOf(
         KEY_THEME to (preferences.getString(KEY_THEME, THEME_SYSTEM) ?: THEME_SYSTEM),
+        KEY_HIDDEN_PLAYLISTS to (preferences.getString(KEY_HIDDEN_PLAYLISTS, EMPTY_JSON_ARRAY)
+            ?: EMPTY_JSON_ARRAY),
     )
 
     /** 'light' | 'dark' | 'system' */
@@ -34,11 +36,24 @@ class AppPreferencesModule(
         preferences.edit().putString(KEY_THEME, value).apply()
     }
 
+    /**
+     * 보관함에서 감출 재생목록 ID 들. JSON 배열 문자열로 담는다.
+     *
+     * 이 값은 이 기기에만 남는다 —— 유튜브 쪽 데이터는 건드리지 않는다.
+     * 구조를 아는 쪽은 JS 이고, 여기서는 문자열 하나를 맡아 둘 뿐이다.
+     */
+    @ReactMethod
+    fun setHiddenPlaylists(json: String) {
+        preferences.edit().putString(KEY_HIDDEN_PLAYLISTS, json).apply()
+    }
+
     companion object {
         const val NAME = "AppPreferences"
 
         private const val PREF_FILE = "ytmusicadfree_prefs"
         private const val KEY_THEME = "themePreference"
         private const val THEME_SYSTEM = "system"
+        private const val KEY_HIDDEN_PLAYLISTS = "hiddenPlaylists"
+        private const val EMPTY_JSON_ARRAY = "[]"
     }
 }

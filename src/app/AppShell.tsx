@@ -6,6 +6,8 @@ import {HeadlessYoutubeCore, useYoutubeSession} from '@/core/youtube';
 import {MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT} from '@/design';
 import {AccountSheet} from '@/features/auth/components/AccountSheet';
 import {SignInOverlay} from '@/features/auth/components/SignInOverlay';
+import {PlaylistVisibilitySheet} from '@/features/library/components/PlaylistVisibilitySheet';
+import {useHiddenPlaylists} from '@/features/library/useHiddenPlaylists';
 import {LibraryScreen} from '@/features/library/screens/LibraryScreen';
 import {PlaylistDetailScreen} from '@/features/library/screens/PlaylistDetailScreen';
 import {MiniPlayer} from '@/features/player/components/MiniPlayer';
@@ -37,6 +39,13 @@ export const AppShell = () => {
   const [openedPlaylist, setOpenedPlaylist] = useState<Playlist | null>(null);
   const [isAccountOpen, setAccountOpen] = useState(false);
   const [isQueueOpen, setQueueOpen] = useState(false);
+  const [isVisibilityOpen, setVisibilityOpen] = useState(false);
+
+  /*
+   * 어떤 목록을 감출지는 이 기기의 보기 방식이다. 세션이 받아 온 원본 목록은
+   * 손대지 않고, 화면에 넘길 때만 걸러 낸다 —— 편집 화면은 전체를 봐야 한다.
+   */
+  const hidden = useHiddenPlaylists();
 
   /* 계정 전환은 팝업을 닫고 로그인 화면으로 넘긴다. 둘이 겹쳐 뜨면 안 된다. */
   const handleSwitchAccount = useCallback(() => {
@@ -105,6 +114,7 @@ export const AppShell = () => {
    * 다른 앱과 같은 감각을 주려면 "한 단계씩 되돌아가기" 여야 한다.
    * 아무 데서나 앱이 꺼지면 재생 중이던 음악까지 같이 죽는다.
    *
+   *   표시 편집 시트   -> 닫기
    *   재생목록 시트    -> 닫기
    *   계정 팝업        -> 닫기
    *   로그인 오버레이  -> 닫기
@@ -116,6 +126,10 @@ export const AppShell = () => {
    */
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (isVisibilityOpen) {
+        setVisibilityOpen(false);
+        return true;
+      }
       if (isQueueOpen) {
         setQueueOpen(false);
         return true;
@@ -140,7 +154,15 @@ export const AppShell = () => {
     });
 
     return () => subscription.remove();
-  }, [state.isSignInVisible, isAccountOpen, isQueueOpen, tab, openedPlaylist, actions]);
+  }, [
+    state.isSignInVisible,
+    isAccountOpen,
+    isQueueOpen,
+    isVisibilityOpen,
+    tab,
+    openedPlaylist,
+    actions,
+  ]);
 
   const handlePlayAll = useCallback(() => {
     if (!openedPlaylist) {
@@ -173,13 +195,14 @@ export const AppShell = () => {
 
     return (
       <LibraryScreen
-        playlists={state.playlists}
+        playlists={hidden.visible(state.playlists)}
         isLoading={state.isLibraryLoading}
         isLoggedIn={state.profile.isLoggedIn}
         diagnostics={state.diagnostics}
         onOpen={handleOpenPlaylist}
         onPlay={handlePlayPlaylist}
         onRefresh={actions.refreshLibrary}
+        onEditVisibility={() => setVisibilityOpen(true)}
       />
     );
   };
@@ -248,6 +271,17 @@ export const AppShell = () => {
         currentVideoId={state.track.videoId}
         onClose={() => setQueueOpen(false)}
         onSelectTrack={handleSelectQueueTrack}
+      />
+
+      <PlaylistVisibilitySheet
+        visible={isVisibilityOpen}
+        playlists={state.playlists}
+        hiddenIds={hidden.hiddenIds}
+        onClose={() => setVisibilityOpen(false)}
+        onConfirm={ids => {
+          hidden.replace(ids);
+          setVisibilityOpen(false);
+        }}
       />
 
       <AccountSheet
