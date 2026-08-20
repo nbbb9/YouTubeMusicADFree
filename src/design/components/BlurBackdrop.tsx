@@ -2,7 +2,8 @@ import React from 'react';
 import {Pressable, StyleSheet} from 'react-native';
 import {BlurView} from '@react-native-community/blur';
 
-import {useTheme} from '@/design/useTheme';
+import {useTheme} from '@/design/ThemeProvider';
+import {useTranslate} from '@/i18n';
 
 interface BlurBackdropProps {
   /** 배경을 누르면 닫는다. 팝오버의 기본 기대 동작이다. */
@@ -19,6 +20,7 @@ interface BlurBackdropProps {
  * 갑자기 밤이 된 것처럼 보이고, 다크 화면에 밝은 블러를 씌우면 눈이 아프다.
  */
 export const BlurBackdrop = ({onPress}: BlurBackdropProps) => {
+  const t = useTranslate();
   const {isDark} = useTheme();
 
   return (
@@ -26,7 +28,7 @@ export const BlurBackdrop = ({onPress}: BlurBackdropProps) => {
       style={StyleSheet.absoluteFill}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel="닫기">
+      accessibilityLabel={t('common.close')}>
       <BlurView
         style={StyleSheet.absoluteFill}
         blurType={isDark ? 'dark' : 'light'}

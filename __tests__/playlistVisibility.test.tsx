@@ -1,9 +1,9 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 import {Switch} from 'react-native';
-import {SafeAreaProvider} from 'react-native-safe-area-context';
 
 import {PlaylistVisibilitySheet} from '@/features/library/components/PlaylistVisibilitySheet';
+import {renderWithTheme} from './support/renderWithTheme';
 import type {Playlist} from '@/types';
 
 const playlist = (id: string, title: string): Playlist => ({
@@ -15,21 +15,8 @@ const playlist = (id: string, title: string): Playlist => ({
 
 const PLAYLISTS = [playlist('PLa', '첫 목록'), playlist('PLb', '둘째 목록')];
 
-/* 시트는 하단 안전 영역을 읽는다. 실제 앱과 같은 조건으로 감싸 준다. */
-const FRAME = {x: 0, y: 0, width: 400, height: 800};
-const INSETS = {top: 24, left: 0, right: 0, bottom: 16};
-
-const render = async (props: Parameters<typeof PlaylistVisibilitySheet>[0]) => {
-  let tree!: ReactTestRenderer.ReactTestRenderer;
-  await ReactTestRenderer.act(() => {
-    tree = ReactTestRenderer.create(
-      <SafeAreaProvider initialMetrics={{frame: FRAME, insets: INSETS}}>
-        <PlaylistVisibilitySheet {...props} />
-      </SafeAreaProvider>,
-    );
-  });
-  return tree;
-};
+const render = (props: Parameters<typeof PlaylistVisibilitySheet>[0]) =>
+  renderWithTheme(<PlaylistVisibilitySheet {...props} />);
 
 /** 행 전체가 누름을 받는다. 라벨로 찾는다. */
 const rowFor = (tree: ReactTestRenderer.ReactTestRenderer, title: string) =>
@@ -126,29 +113,22 @@ import type {SleepTimerSettings} from '@/features/player/sleepTimerRepository';
 
 const IDLE_STATUS = {isRunning: false, remainingMs: 0, isFading: false, isWaitingForPlayback: false};
 
-const renderSleep = async (
+const renderSleep = (
   settings: SleepTimerSettings,
   onChange: (next: SleepTimerSettings) => void = noop,
-) => {
-  let tree!: ReactTestRenderer.ReactTestRenderer;
-  await ReactTestRenderer.act(() => {
-    tree = ReactTestRenderer.create(
-      <SafeAreaProvider initialMetrics={{frame: FRAME, insets: INSETS}}>
-        <SleepTimerSheet
-          visible
-          playlists={PLAYLISTS}
-          settings={settings}
-          status={IDLE_STATUS}
-          onClose={noop}
-          onChange={onChange}
-          onStart={noop}
-          onStop={noop}
-        />
-      </SafeAreaProvider>,
-    );
-  });
-  return tree;
-};
+) =>
+  renderWithTheme(
+    <SleepTimerSheet
+      visible
+      playlists={PLAYLISTS}
+      settings={settings}
+      status={IDLE_STATUS}
+      onClose={noop}
+      onChange={onChange}
+      onStart={noop}
+      onStop={noop}
+    />,
+  );
 
 /** 페이드 토글은 이 화면의 유일한 Switch 다. */
 const fadeSwitch = (tree: ReactTestRenderer.ReactTestRenderer) =>

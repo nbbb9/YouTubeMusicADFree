@@ -115,8 +115,8 @@ export const MarqueeText = ({
             shouldScroll
               ? [styles.text, {width: textWidth}]
               : align === 'left'
-                ? styles.text
-                : styles.fitted
+              ? styles.text
+              : styles.fitted
           }>
           {children}
         </Text>

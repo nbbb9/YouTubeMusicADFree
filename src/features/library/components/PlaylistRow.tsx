@@ -1,6 +1,8 @@
 import React, {useCallback} from 'react';
-import {Image, Text, TouchableOpacity, View} from 'react-native';
+import {Animated, Pressable, Text, TouchableOpacity, View} from 'react-native';
 
+import {FadeInImage, usePressScale} from '@/design';
+import {useTranslate} from '@/i18n';
 import type {Playlist} from '@/types';
 
 interface PlaylistRowProps {
@@ -21,6 +23,8 @@ interface PlaylistRowProps {
  * 형제로 나란히 두고 각자 터치를 받게 한다.
  */
 export const PlaylistRow = ({playlist, onOpen, onPlay}: PlaylistRowProps) => {
+  const t = useTranslate();
+  const press = usePressScale();
   const handleOpen = useCallback(() => onOpen(playlist), [onOpen, playlist]);
   const handlePlay = useCallback(() => onPlay(playlist), [onPlay, playlist]);
 
@@ -30,14 +34,12 @@ export const PlaylistRow = ({playlist, onOpen, onPlay}: PlaylistRowProps) => {
         onPress={handleOpen}
         activeOpacity={0.6}
         accessibilityRole="button"
-        accessibilityLabel={`${playlist.title} 곡 목록 열기`}
+        accessibilityLabel={t('library.openPlaylist', {title: playlist.title})}
         className="flex-1 flex-row items-center p-3.5">
         {playlist.thumbnailUrl ? (
-          <Image
-            source={{uri: playlist.thumbnailUrl}}
+          <FadeInImage
+            uri={playlist.thumbnailUrl}
             className="w-16 h-16 rounded-xl bg-surfaceRaised"
-            resizeMode="cover"
-            accessibilityIgnoresInvertColors
           />
         ) : (
           <View className="w-16 h-16 rounded-xl bg-surfaceRaised" />
@@ -55,16 +57,20 @@ export const PlaylistRow = ({playlist, onOpen, onPlay}: PlaylistRowProps) => {
         </View>
       </TouchableOpacity>
 
-      <TouchableOpacity
+      <Pressable
         onPress={handlePlay}
-        activeOpacity={0.7}
+        onPressIn={press.onPressIn}
+        onPressOut={press.onPressOut}
         accessibilityRole="button"
-        accessibilityLabel={`${playlist.title} 재생`}
+        accessibilityLabel={t('library.playPlaylist', {title: playlist.title})}
         // 히트 영역을 넉넉히 잡아 손가락으로도 정확히 눌린다.
-        hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
-        className="w-12 h-12 bg-accent rounded-full items-center justify-center">
-        <Text className="text-onAccent text-base font-bold">▶</Text>
-      </TouchableOpacity>
+        hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}>
+        <Animated.View
+          style={press.style}
+          className="w-12 h-12 bg-accent rounded-full items-center justify-center">
+          <Text className="text-onAccent text-base font-bold">▶</Text>
+        </Animated.View>
+      </Pressable>
     </View>
   );
 };

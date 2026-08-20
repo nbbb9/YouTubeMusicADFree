@@ -4,7 +4,8 @@ import React from 'react';
 import {StatusBar} from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 
-import {applySavedTheme, useTheme} from '@/design';
+import {ThemeProvider, applySavedTheme, useTheme} from '@/design';
+import {I18nProvider} from '@/i18n';
 
 import {AppShell} from './AppShell';
 
@@ -21,8 +22,12 @@ applySavedTheme();
 export default function App() {
   return (
     <SafeAreaProvider>
-      <ThemedStatusBar />
-      <AppShell />
+      <ThemeProvider>
+        <I18nProvider>
+          <ThemedStatusBar />
+          <AppShell />
+        </I18nProvider>
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }

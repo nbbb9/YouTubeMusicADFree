@@ -1,8 +1,8 @@
 import React from 'react';
 import {Text, View} from 'react-native';
 
-import {EMPTY_TRACK} from '@/config';
 import {MarqueeText} from '@/design';
+import {useTranslate} from '@/i18n';
 import type {TrackState} from '@/types';
 
 interface TrackHeadlineProps {
@@ -18,6 +18,7 @@ interface TrackHeadlineProps {
  * 한쪽만 고치는 일이 생긴다(제목 마퀴, 준비 중 문구 같은 것들).
  */
 export const TrackHeadline = ({track, align = 'center'}: TrackHeadlineProps) => {
+  const t = useTranslate();
   const isLeft = align === 'left';
 
   return (
@@ -31,7 +32,7 @@ export const TrackHeadline = ({track, align = 'center'}: TrackHeadlineProps) => 
         className={`text-content text-[22px] font-bold tracking-tight ${
           isLeft ? '' : 'text-center'
         }`}>
-        {track.title || EMPTY_TRACK.title}
+        {track.title || t('player.nothingTitle')}
       </MarqueeText>
 
       {/*
@@ -43,7 +44,7 @@ export const TrackHeadline = ({track, align = 'center'}: TrackHeadlineProps) => 
           track.isLoading ? 'text-brand font-medium' : 'text-contentMuted'
         }`}
         numberOfLines={1}>
-        {track.isLoading ? '재생 준비 중…' : track.artist}
+        {track.isLoading ? t('player.preparing') : track.artist}
       </Text>
     </View>
   );

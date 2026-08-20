@@ -16,6 +16,17 @@ export interface ColorPalette {
   onAccent: string;
 }
 
+/** 한 테마가 갖는 라이트/다크 한 쌍. */
+export interface ThemePalettes {
+  dark: ColorPalette;
+  light: ColorPalette;
+}
+
+export type ThemeName = 'classic' | 'aurora';
+
+export declare const themes: Record<ThemeName, ThemePalettes>;
+
+/** 기본 테마(classic)의 팔레트. tailwind 가 심는 CSS 변수의 출처다. */
 export declare const dark: ColorPalette;
 export declare const light: ColorPalette;
 

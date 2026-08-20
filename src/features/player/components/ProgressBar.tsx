@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {PanResponder, Text, View} from 'react-native';
 import type {LayoutChangeEvent} from 'react-native';
 
+import {useTranslate} from '@/i18n';
 import {formatDuration, progressRatio} from '@/utils';
 
 interface ProgressBarProps {
@@ -30,6 +31,7 @@ const A11Y_STEP_SEC = 10;
 const ADJUST_ACTIONS = [{name: 'increment'}, {name: 'decrement'}] as const;
 
 export const ProgressBar = ({position, duration, onSeek}: ProgressBarProps) => {
+  const t = useTranslate();
   const [trackWidth, setTrackWidth] = useState(0);
 
   /** 끄는 중일 때의 비율. null 이면 손을 대고 있지 않다는 뜻이다. */
@@ -150,17 +152,14 @@ export const ProgressBar = ({position, duration, onSeek}: ProgressBarProps) => {
         {...panResponder.panHandlers}
         className="w-full py-3"
         accessibilityRole="adjustable"
-        accessibilityLabel="재생 위치"
+        accessibilityLabel={t('player.seek')}
         accessibilityValue={{min: 0, max: Math.max(duration, 1), now: Math.round(shownSeconds)}}
         accessibilityActions={ADJUST_ACTIONS}
         onAccessibilityAction={handleAccessibilityAction}>
         <View
           onLayout={handleLayout}
           className="h-1.5 w-full bg-surfaceRaised rounded-full justify-center">
-          <View
-            className="h-1.5 bg-accent rounded-full"
-            style={{width: `${ratio * 100}%`}}
-          />
+          <View className="h-1.5 bg-accent rounded-full" style={{width: `${ratio * 100}%`}} />
 
           {/*
             끌 수 있다는 걸 알리는 손잡이. 곡이 안 물렸으면 그리지 않는다 ——

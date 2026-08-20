@@ -1,7 +1,7 @@
 import React from 'react';
-import {ActivityIndicator, Image, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, StyleSheet, Text, View} from 'react-native';
 
-import {useTheme} from '@/design';
+import {FadeInImage, useTheme} from '@/design';
 
 interface AlbumArtProps {
   uri: string;
@@ -22,12 +22,7 @@ export const AlbumArt = ({uri, isLoading = false}: AlbumArtProps) => {
   return (
     <View className="w-full h-full rounded-art bg-surface overflow-hidden">
       {uri ? (
-        <Image
-          source={{uri}}
-          className="w-full h-full"
-          resizeMode="cover"
-          accessibilityIgnoresInvertColors
-        />
+        <FadeInImage uri={uri} className="w-full h-full" />
       ) : (
         <View className="flex-1 items-center justify-center">
           <Text className="text-contentFaint font-bold">Album Art</Text>
@@ -49,5 +44,12 @@ export const AlbumArt = ({uri, isLoading = false}: AlbumArtProps) => {
 };
 
 const styles = StyleSheet.create({
-  scrim: {position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(0,0,0,0.45)'},
+  scrim: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
 });

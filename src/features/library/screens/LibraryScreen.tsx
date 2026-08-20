@@ -1,6 +1,7 @@
 import React, {useCallback} from 'react';
 import {FlatList, Text, TouchableOpacity, View} from 'react-native';
 
+import {useTranslate} from '@/i18n';
 import type {Diagnostics, Playlist} from '@/types';
 
 import {DiagnosticsPanel} from '../components/DiagnosticsPanel';
@@ -31,10 +32,9 @@ export const LibraryScreen = ({
   onRefresh,
   onEditVisibility,
 }: LibraryScreenProps) => {
+  const t = useTranslate();
   const renderItem = useCallback(
-    ({item}: {item: Playlist}) => (
-      <PlaylistRow playlist={item} onOpen={onOpen} onPlay={onPlay} />
-    ),
+    ({item}: {item: Playlist}) => <PlaylistRow playlist={item} onOpen={onOpen} onPlay={onPlay} />,
     [onOpen, onPlay],
   );
 
@@ -61,16 +61,16 @@ export const LibraryScreen = ({
             onPress={onEditVisibility}
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityLabel="보관함에 표시할 목록 편집"
+            accessibilityLabel={t('library.editVisibility')}
             className="px-5 py-3 rounded-full bg-surface border border-border">
             <Text className="text-contentMuted text-sm font-medium">
-              표시할 목록 편집
+              {t('library.editVisibilityButton')}
             </Text>
           </TouchableOpacity>
         </View>
       </View>
     ),
-    [diagnostics, playlists.length, onEditVisibility],
+    [diagnostics, playlists.length, onEditVisibility, t],
   );
 
   return (
@@ -80,7 +80,7 @@ export const LibraryScreen = ({
       renderItem={renderItem}
       ListHeaderComponent={
         <Text className="text-content text-[32px] font-extrabold tracking-tight mb-6">
-          내 보관함
+          {t('library.title')}
         </Text>
       }
       ListEmptyComponent={renderEmpty}

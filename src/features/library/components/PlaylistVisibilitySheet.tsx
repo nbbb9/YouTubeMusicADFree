@@ -1,7 +1,8 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {FlatList, Image, Pressable, Switch, Text, View} from 'react-native';
+import {FlatList, Pressable, Switch, Text, View} from 'react-native';
 
-import {BottomSheet, PillButton, useTheme} from '@/design';
+import {BottomSheet, FadeInImage, PillButton, useTheme} from '@/design';
+import {useTranslate} from '@/i18n';
 import type {Playlist} from '@/types';
 
 interface PlaylistVisibilitySheetProps {
@@ -30,6 +31,7 @@ export const PlaylistVisibilitySheet = ({
   onClose,
   onConfirm,
 }: PlaylistVisibilitySheetProps) => {
+  const t = useTranslate();
   const [isEditing, setEditing] = useState(false);
   /** 편집 중인 임시 선택. 확인 전까지 바깥에 영향을 주지 않는다. */
   const [draft, setDraft] = useState<Set<string>>(() => new Set(hiddenIds));
@@ -71,19 +73,19 @@ export const PlaylistVisibilitySheet = ({
       <View className="flex-row items-center justify-between px-5 pb-3">
         <View className="flex-1 mr-3">
           <Text className="text-content text-lg font-bold tracking-tight">
-            보관함에 표시할 목록
+            {t('visibility.title')}
           </Text>
           <Text className="text-contentSubtle text-xs mt-0.5">
             {isEditing
-              ? '켜 둔 목록만 보관함에 표시됩니다'
-              : `전체 ${playlists.length}개 · 숨김 ${draft.size}개`}
+              ? t('visibility.editingHint')
+              : t('visibility.summary', {total: playlists.length, hidden: draft.size})}
           </Text>
         </View>
 
         {isEditing ? (
-          <PillButton label="확인" onPress={() => onConfirm([...draft])} />
+          <PillButton label={t('common.confirm')} onPress={() => onConfirm([...draft])} />
         ) : (
-          <PillButton label="편집" tone="surface" onPress={() => setEditing(true)} />
+          <PillButton label={t('common.edit')} tone="surface" onPress={() => setEditing(true)} />
         )}
       </View>
 
@@ -91,6 +93,7 @@ export const PlaylistVisibilitySheet = ({
         data={playlists}
         keyExtractor={item => item.id}
         renderItem={renderItem}
+        showsVerticalScrollIndicator={false}
         contentContainerClassName="px-3 pb-6"
         ListEmptyComponent={
           <Text className="text-contentSubtle text-sm text-center mt-10">
@@ -114,6 +117,7 @@ const VisibilityRow = ({
   onToggle(id: string): void;
 }) => {
   const {colors} = useTheme();
+  const t = useTranslate();
   const handlePress = useCallback(() => onToggle(playlist.id), [onToggle, playlist.id]);
 
   /* 켜짐이 곧 "보인다". 사용자가 읽는 방향과 값의 방향을 맞춘다. */
@@ -125,16 +129,11 @@ const VisibilityRow = ({
       disabled={!isEditing}
       accessibilityRole="switch"
       accessibilityState={{checked: isVisible, disabled: !isEditing}}
-      accessibilityLabel={`${playlist.title} 보관함에 표시`}
+      accessibilityLabel={t('visibility.toggle', {title: playlist.title})}
       className="flex-row items-center py-2.5 px-2 rounded-xl">
       <View className="w-12 h-12 rounded-lg bg-surfaceRaised overflow-hidden">
         {playlist.thumbnailUrl ? (
-          <Image
-            source={{uri: playlist.thumbnailUrl}}
-            className="w-12 h-12"
-            resizeMode="cover"
-            accessibilityIgnoresInvertColors
-          />
+          <FadeInImage uri={playlist.thumbnailUrl} className="w-12 h-12" />
         ) : null}
       </View>
 
