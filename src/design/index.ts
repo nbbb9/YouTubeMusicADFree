@@ -1,9 +1,12 @@
 export {BlurBackdrop} from './components/BlurBackdrop';
+export {BottomSheet} from './components/BottomSheet';
 export {CircleButton} from './components/CircleButton';
 export {MarqueeText} from './components/MarqueeText';
 export {PillButton} from './components/PillButton';
+export {SleepIcon} from './components/SleepIcon';
+export {SwipeUpArea} from './components/SwipeUpArea';
 export {ThemeIcon} from './components/ThemeIcon';
-export {TAB_BAR_HEIGHT} from './layout';
+export {MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT} from './layout';
 export {useTheme} from './useTheme';
 export type {Theme} from './useTheme';
 export {dark, light, radius, spacing} from './tokens';

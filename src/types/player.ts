@@ -6,9 +6,13 @@
  */
 export interface YoutubeController {
   toggle(): void;
+  /** 재생 중이면 멈춘다. toggle 과 달리 멈춰 있는 것을 다시 틀지 않는다. */
+  pause(): void;
   next(): void;
   prev(): void;
   seek(seconds: number): void;
+  /** 재생 음량. 0~1. 잠자기 타이머의 페이드아웃이 쓴다. */
+  setVolume(level: number): void;
   /** 재생목록을 처음 곡부터 재생한다. */
   playPlaylist(playlistId: string): void;
   /** 재생목록 안의 곡 목록만 가져온다(재생하지 않는다). */

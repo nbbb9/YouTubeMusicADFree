@@ -1379,6 +1379,28 @@ export class BridgeScriptlet implements IScriptlet {
     clickFirst('.previous-button, tp-yt-paper-icon-button.previous-button');
   }
 
+  /**
+   * 재생 음량. 0~1.
+   *
+   * 광고 차단이 쓰는 음소거(media.muted)와는 다른 축이다. 서로 덮어쓰지 않는다.
+   */
+  function setVolume(level) {
+    var clamped = Math.max(0, Math.min(1, Number(level) || 0));
+
+    var player = moviePlayer();
+    try {
+      if (player && typeof player.setVolume === 'function') {
+        player.setVolume(Math.round(clamped * 100));
+        return;
+      }
+    } catch (e) {}
+
+    var media = mediaEl();
+    if (media) {
+      try { media.volume = clamped; } catch (e) {}
+    }
+  }
+
   function seek(seconds) {
     /*
      * 사용자가 직접 옮긴 위치를 되돌리면 안 된다.
@@ -2175,6 +2197,7 @@ export class BridgeScriptlet implements IScriptlet {
     next: next,
     prev: prev,
     seek: seek,
+    setVolume: setVolume,
 
     /**
      * 재생목록을 첫 곡부터 재생한다.
