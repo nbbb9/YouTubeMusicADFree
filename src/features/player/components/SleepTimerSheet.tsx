@@ -52,7 +52,8 @@ export const SleepTimerSheet = ({
     [onChange, settings],
   );
 
-  const canStart = !!settings.playlistId && !status.isRunning;
+  const canStart =
+    !!settings.playlistId && !status.isRunning && !status.isWaitingForPlayback;
   const fadeAllowed = canFadeOut(settings.durationMinutes);
 
   return (
@@ -61,15 +62,11 @@ export const SleepTimerSheet = ({
         <View className="flex-1 mr-3">
           <Text className="text-content text-lg font-bold tracking-tight">잠자기 모드</Text>
           <Text className="text-contentSubtle text-xs mt-0.5">
-            {status.isRunning
-              ? `${formatRemaining(status.remainingMs)} 뒤에 멈춥니다${
-                  status.isFading ? ' · 소리 줄이는 중' : ''
-                }`
-              : '정해진 시간이 지나면 재생만 멈춥니다'}
+            {describeStatus(status)}
           </Text>
         </View>
 
-        {status.isRunning ? (
+        {status.isRunning || status.isWaitingForPlayback ? (
           <PillButton label="중지" tone="surface" onPress={onStop} />
         ) : (
           <PillButton label="시작" onPress={onStart} />
@@ -146,6 +143,19 @@ export const SleepTimerSheet = ({
     </BottomSheet>
   );
 };
+
+function describeStatus(status: SleepTimerSnapshot): string {
+  if (status.isWaitingForPlayback) {
+    /* 광고와 로딩은 세지 않는다. 소리가 나야 시작한다. */
+    return '소리가 나기 시작하면 셉니다';
+  }
+  if (!status.isRunning) {
+    return '정해진 시간이 지나면 재생만 멈춥니다';
+  }
+  return `${formatRemaining(status.remainingMs)} 뒤에 멈춥니다${
+    status.isFading ? ' · 소리 줄이는 중' : ''
+  }`;
+}
 
 /** m분 / h시간 m분 */
 function formatRemaining(ms: number): string {

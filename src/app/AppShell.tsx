@@ -50,6 +50,8 @@ export const AppShell = () => {
   const sleep = useSleepTimer({
     setVolume: actions.setVolume,
     pausePlayback: actions.pausePlayback,
+    /* 광고·버퍼링이 빠진 "진짜 소리". 이때부터 시간을 센다. */
+    isAudible: state.track.isPlaying && !state.track.isLoading,
   });
 
   /** 잠자기 모드는 고른 목록을 틀고 나서 시간을 재기 시작한다. */
@@ -239,7 +241,7 @@ export const AppShell = () => {
         onProfilePress={() => setAccountOpen(true)}
         onSignInPress={actions.openSignIn}
         onSleepPress={() => setSleepOpen(true)}
-        isSleepTimerRunning={sleep.status.isRunning}
+        isSleepTimerRunning={sleep.status.isRunning || sleep.status.isWaitingForPlayback}
       />
 
       {/* 미니 플레이어는 absolute 로 떠 있으므로 그만큼 자리를 비워 준다. */}

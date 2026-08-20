@@ -124,7 +124,7 @@ import {SleepTimerSheet} from '@/features/player/components/SleepTimerSheet';
 import {DEFAULT_SLEEP_TIMER} from '@/features/player/sleepTimerRepository';
 import type {SleepTimerSettings} from '@/features/player/sleepTimerRepository';
 
-const IDLE_STATUS = {isRunning: false, remainingMs: 0, isFading: false};
+const IDLE_STATUS = {isRunning: false, remainingMs: 0, isFading: false, isWaitingForPlayback: false};
 
 const renderSleep = async (
   settings: SleepTimerSettings,

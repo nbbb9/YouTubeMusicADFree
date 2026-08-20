@@ -23,6 +23,7 @@ function isSameToUser(a: SleepTimerSnapshot, b: SleepTimerSnapshot): boolean {
   return (
     a.isRunning === b.isRunning &&
     a.isFading === b.isFading &&
+    a.isWaitingForPlayback === b.isWaitingForPlayback &&
     Math.ceil(a.remainingMs / 60_000) === Math.ceil(b.remainingMs / 60_000)
   );
 }
@@ -40,6 +41,13 @@ export interface SleepTimer {
 interface SleepTimerBindings {
   setVolume(level: number): void;
   pausePlayback(): void;
+  /**
+   * 듣고 싶은 소리가 지금 실제로 나고 있는가.
+   *
+   * 광고와 버퍼링은 빠진 값이어야 한다. 이 값이 참이 되는 순간부터 시간을 센다 ——
+   * 누른 순간부터 세면 페이지 로드와 프리롤 광고가 그 시간에 포함된다.
+   */
+  isAudible: boolean;
 }
 
 /**
@@ -56,6 +64,7 @@ export function useSleepTimer(bindings: SleepTimerBindings): SleepTimer {
     isRunning: false,
     remainingMs: 0,
     isFading: false,
+    isWaitingForPlayback: false,
   });
 
   /*
@@ -94,12 +103,22 @@ export function useSleepTimer(bindings: SleepTimerBindings): SleepTimer {
     saveSleepTimerSettings(next);
   }, []);
 
+  /*
+   * 예약만 한다. 실제로 세기 시작하는 것은 소리가 났을 때다(아래 effect).
+   * 짧은 타이머에 페이드를 걸지 않는 판단은 서비스가 한다.
+   */
   const start = useCallback(() => {
-    /* 짧은 타이머에 페이드를 걸지 않는 판단은 서비스가 한다. 여기서는 넘기기만 한다. */
-    service.start(settings.durationMinutes * 60_000, settings.fadeOut);
+    service.arm(settings.durationMinutes * 60_000, settings.fadeOut);
   }, [service, settings]);
 
   const stop = useCallback(() => service.stop(), [service]);
+
+  /* 소리가 나기 시작했다. 예약해 둔 시간을 이제부터 센다. */
+  useEffect(() => {
+    if (status.isWaitingForPlayback && bindings.isAudible) {
+      service.begin();
+    }
+  }, [status.isWaitingForPlayback, bindings.isAudible, service]);
 
   return {settings, status, update, start, stop};
 }

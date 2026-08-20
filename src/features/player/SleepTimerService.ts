@@ -22,6 +22,8 @@ export interface SleepTimerSnapshot {
   remainingMs: number;
   /** 지금 소리를 줄이는 중인가. 화면에 알려 주기 위한 값. */
   isFading: boolean;
+  /** 예약은 됐지만 아직 소리가 나지 않아 세기 전. */
+  isWaitingForPlayback: boolean;
 }
 
 export type Clock = () => number;
@@ -46,9 +48,16 @@ export function canFadeOut(durationMinutes: number): boolean {
   return durationMinutes >= MIN_FADE_MINUTES;
 }
 
-const IDLE: SleepTimerSnapshot = {isRunning: false, remainingMs: 0, isFading: false};
+const IDLE: SleepTimerSnapshot = {
+  isRunning: false,
+  remainingMs: 0,
+  isFading: false,
+  isWaitingForPlayback: false,
+};
 
 export class SleepTimerService {
+  /** 예약만 된 상태. 소리가 날 때까지 시계를 돌리지 않는다. */
+  private armed: {durationMs: number; fadeOut: boolean} | null = null;
   private endsAt: number | null = null;
   private fadeMs = FADE_MS;
   /** 페이드아웃을 쓸지. 끄면 끝까지 원래 음량으로 간다. */
@@ -62,8 +71,37 @@ export class SleepTimerService {
     private readonly now: Clock = Date.now,
   ) {}
 
+  /**
+   * 예약한다. 아직 세지 않는다.
+   *
+   * 누른 순간부터 세면 페이지 로드와 프리롤 광고가 그 시간에 포함된다 ——
+   * 2분을 걸고 1분 45초만 듣게 되는 이유가 그것이었다. 실제로 소리가 나기
+   * 시작할 때 begin() 이 불리면 그때부터 센다.
+   *
+   * @param durationMs 0 이하이면 예약하지 않는다.
+   */
+  arm(durationMs: number, fadeOut: boolean): void {
+    if (durationMs <= 0) {
+      return;
+    }
+    this.armed = {durationMs, fadeOut};
+    this.endsAt = null;
+    this.applyVolume(1);
+    this.onChange(this.snapshot());
+  }
+
+  /** 소리가 나기 시작했다. 예약해 둔 시간을 이제부터 센다. */
+  begin(): void {
+    const armed = this.armed;
+    if (!armed || this.endsAt !== null) {
+      return;
+    }
+    this.armed = null;
+    this.start(armed.durationMs, armed.fadeOut);
+  }
+
   /** @param durationMs 0 이하이면 시작하지 않는다. */
-  start(durationMs: number, fadeOut: boolean): void {
+  private start(durationMs: number, fadeOut: boolean): void {
     if (durationMs <= 0) {
       return;
     }
@@ -80,11 +118,12 @@ export class SleepTimerService {
     this.onChange(this.snapshot());
   }
 
-  /** 사용자가 껐다. 음량은 원래대로 돌려놓는다. */
+  /** 사용자가 껐다. 예약만 된 상태도 함께 지운다. 음량은 원래대로 돌려놓는다. */
   stop(): void {
-    if (this.endsAt === null) {
+    if (this.endsAt === null && this.armed === null) {
       return;
     }
+    this.armed = null;
     this.endsAt = null;
     this.applyVolume(1);
     this.onChange(IDLE);
@@ -120,13 +159,16 @@ export class SleepTimerService {
 
   private snapshot(): SleepTimerSnapshot {
     if (this.endsAt === null) {
-      return IDLE;
+      return this.armed
+        ? {isRunning: false, remainingMs: 0, isFading: false, isWaitingForPlayback: true}
+        : IDLE;
     }
     const remainingMs = Math.max(0, this.endsAt - this.now());
     return {
       isRunning: true,
       remainingMs,
       isFading: this.fadeEnabled && remainingMs < this.fadeMs,
+      isWaitingForPlayback: false,
     };
   }
 
