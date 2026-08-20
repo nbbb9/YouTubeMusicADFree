@@ -134,9 +134,11 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
       ref,
       () => ({
         toggle: () => call('toggle'),
+        pause: () => call('pause'),
         next: () => call('next'),
         prev: () => call('prev'),
         seek: seconds => call('seek', seconds),
+        setVolume: level => call('setVolume', level),
         playPlaylist: playlistId => call('playPlaylist', playlistId),
         openPlaylist: playlistId => call('openPlaylist', playlistId),
         playTrack: (videoId, playlistId) => call('playTrack', videoId, playlistId),

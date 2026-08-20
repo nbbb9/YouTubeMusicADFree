@@ -1,7 +1,7 @@
 import React from 'react';
 import {Image, Text, TouchableOpacity, View} from 'react-native';
 
-import {PillButton, ThemeIcon, useTheme} from '@/design';
+import {PillButton, SleepIcon, ThemeIcon, useTheme} from '@/design';
 import type {UserProfile} from '@/types';
 
 interface AppHeaderProps {
@@ -11,6 +11,10 @@ interface AppHeaderProps {
   onProfilePress(): void;
   /** 로그아웃 상태에서 곧바로 구글 로그인으로 간다. */
   onSignInPress(): void;
+  /** 잠자기 모드 설정을 연다. */
+  onSleepPress(): void;
+  /** 타이머가 돌고 있으면 아이콘을 강조한다. */
+  isSleepTimerRunning: boolean;
 }
 
 export const AppHeader = ({
@@ -18,6 +22,8 @@ export const AppHeader = ({
   adsBlocked,
   onProfilePress,
   onSignInPress,
+  onSleepPress,
+  isSleepTimerRunning,
 }: AppHeaderProps) => {
   const {colors, isDark, toggle} = useTheme();
 
@@ -76,6 +82,20 @@ export const AppHeader = ({
       ) : (
         <View className="flex-row items-center flex-1 mr-3">{identity}</View>
       )}
+
+      {/* 잠자기 모드. 테마 버튼 바로 왼쪽. */}
+      <TouchableOpacity
+        onPress={onSleepPress}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel="잠자기 모드"
+        accessibilityState={{selected: isSleepTimerRunning}}
+        hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
+        className={`w-10 h-10 mr-2 rounded-full items-center justify-center ${
+          isSleepTimerRunning ? 'bg-brand' : 'bg-surface'
+        }`}>
+        <SleepIcon color={isSleepTimerRunning ? colors.onAccent : colors.contentMuted} />
+      </TouchableOpacity>
 
       <TouchableOpacity
         onPress={toggle}

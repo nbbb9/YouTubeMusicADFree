@@ -1,5 +1,5 @@
 import React, {useCallback} from 'react';
-import {FlatList, Text} from 'react-native';
+import {FlatList, Text, TouchableOpacity, View} from 'react-native';
 
 import type {Diagnostics, Playlist} from '@/types';
 
@@ -17,6 +17,8 @@ interface LibraryScreenProps {
   /** 우측 재생 버튼 탭 — 첫 곡부터 재생한다. */
   onPlay(playlist: Playlist): void;
   onRefresh(): void;
+  /** 어떤 목록을 보여 줄지 고르는 화면을 연다. */
+  onEditVisibility(): void;
 }
 
 export const LibraryScreen = ({
@@ -27,6 +29,7 @@ export const LibraryScreen = ({
   onOpen,
   onPlay,
   onRefresh,
+  onEditVisibility,
 }: LibraryScreenProps) => {
   const renderItem = useCallback(
     ({item}: {item: Playlist}) => (
@@ -41,15 +44,33 @@ export const LibraryScreen = ({
   );
 
   /*
-   * 진단은 목록이 비었을 때만, 그리고 ListEmptyComponent 가 아니라 푸터로 그린다.
-   * 로딩 스피너에 가려 보이지 않는 일을 막기 위해서다.
+   * 푸터는 두 가지를 맡는다.
+   *  - 목록을 고르는 입구(목록이 비어 있어도 필요하다. 전부 감춰 둔 상태일 수 있다)
+   *  - 진단. 목록이 비었을 때만, ListEmptyComponent 가 아니라 여기에 둔다
+   *    —— 로딩 스피너에 가려 보이지 않는 일을 막기 위해서다.
    */
   const renderFooter = useCallback(
-    () =>
-      diagnostics && playlists.length === 0 ? (
-        <DiagnosticsPanel diagnostics={diagnostics} />
-      ) : null,
-    [diagnostics, playlists.length],
+    () => (
+      <View>
+        {diagnostics && playlists.length === 0 ? (
+          <DiagnosticsPanel diagnostics={diagnostics} />
+        ) : null}
+
+        <View className="items-center mt-6">
+          <TouchableOpacity
+            onPress={onEditVisibility}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="보관함에 표시할 목록 편집"
+            className="px-5 py-3 rounded-full bg-surface border border-border">
+            <Text className="text-contentMuted text-sm font-medium">
+              표시할 목록 편집
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    ),
+    [diagnostics, playlists.length, onEditVisibility],
   );
 
   return (
