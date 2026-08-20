@@ -6,6 +6,7 @@ import {SwipeUpArea, TAB_BAR_HEIGHT} from '@/design';
 import type {TrackState} from '@/types';
 
 import {AlbumArt} from '../components/AlbumArt';
+import {IdlePlayer} from '../components/IdlePlayer';
 import {PlaybackControls} from '../components/PlaybackControls';
 import {ProgressBar} from '../components/ProgressBar';
 import {TrackHeadline} from '../components/TrackHeadline';
@@ -18,6 +19,8 @@ interface PlayerScreenProps {
   onSeek(seconds: number): void;
   /** 앨범아트·배경을 위로 밀면 재생목록을 연다. */
   onSwipeUp(): void;
+  /** 아직 아무것도 틀지 않았을 때 보관함으로 보낸다. */
+  onOpenLibrary(): void;
 }
 
 /** 세로 모드 커버 한 변(pt). 화면 폭이 아무리 넓어도 이보다 크게 두지 않는다. */
@@ -35,6 +38,14 @@ const PORTRAIT_ART_SIZE = 288;
  */
 export const PlayerScreen = (props: PlayerScreenProps) => {
   const {width, height} = useWindowDimensions();
+
+  /*
+   * 튼 적이 없으면 재생 화면을 그리지 않는다. 멈춰 있는 재생바와 아무 데도
+   * 닿지 않는 버튼들을 보여 주는 대신, 다음에 할 일을 말해 주는 편이 낫다.
+   */
+  if (!props.track.videoId) {
+    return <IdlePlayer onOpenLibrary={props.onOpenLibrary} />;
+  }
 
   return width > height ? <LandscapeLayout {...props} /> : <PortraitLayout {...props} />;
 };

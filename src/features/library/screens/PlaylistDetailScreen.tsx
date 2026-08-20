@@ -2,6 +2,7 @@ import React, {useCallback} from 'react';
 import {ActivityIndicator, FlatList, Text, TouchableOpacity, View} from 'react-native';
 
 import {useTheme} from '@/design';
+import {useTranslate} from '@/i18n';
 import type {Playlist, PlaylistTrack, PlaylistTracksPayload} from '@/types';
 
 import {TrackRow} from '../components/TrackRow';
@@ -26,6 +27,7 @@ export const PlaylistDetailScreen = ({
   onPlayAll,
   onSelectTrack,
 }: PlaylistDetailScreenProps) => {
+  const t = useTranslate();
   const {colors} = useTheme();
   const tracks = data?.tracks ?? [];
 
@@ -46,47 +48,51 @@ export const PlaylistDetailScreen = ({
       return (
         <View className="items-center py-16">
           <ActivityIndicator color={colors.content} />
-          <Text className="text-contentSubtle mt-4">곡을 불러오는 중…</Text>
+          <Text className="text-contentSubtle mt-4">{t('playlist.loadingTracks')}</Text>
         </View>
       );
     }
     return (
       <View className="items-center py-16 px-6">
         <Text className="text-contentSubtle text-center">
-          {data?.error ? `곡을 불러오지 못했습니다.\n(${data.error})` : '곡이 없습니다.'}
+          {data?.error ? t('playlist.loadFailed', {error: data.error}) : t('playlist.noTracks')}
         </Text>
       </View>
     );
-  }, [isLoading, data?.error, colors.content]);
+  }, [isLoading, data?.error, colors.content, t]);
 
   return (
     <View className="flex-1">
       {/* ── 헤더: 뒤로 + 제목 + 전체 재생 ── */}
-      <View className="flex-row items-center px-4 pb-3">
+      <View className="flex-row items-center px-4 pb-4">
         <TouchableOpacity
           onPress={onBack}
           accessibilityRole="button"
-          accessibilityLabel="보관함으로 돌아가기"
+          accessibilityLabel={t('playlist.back')}
           hitSlop={{top: 12, bottom: 12, left: 12, right: 12}}
           className="w-9 h-9 items-center justify-center">
           <Text className="text-content text-xl">‹</Text>
         </TouchableOpacity>
 
         <View className="flex-1 mx-2">
-          <Text className="text-content text-lg font-bold" numberOfLines={1}>
+          <Text
+            className="text-content text-[22px] font-extrabold tracking-tight"
+            numberOfLines={2}>
             {playlist.title}
           </Text>
-          <Text className="text-contentSubtle text-xs" numberOfLines={1}>
-            {tracks.length > 0 ? `${tracks.length}곡` : playlist.subtitle}
+          <Text className="text-contentSubtle text-[13px] mt-0.5" numberOfLines={1}>
+            {tracks.length > 0
+              ? t('playlist.trackCount', {count: tracks.length})
+              : playlist.subtitle}
           </Text>
         </View>
 
         <TouchableOpacity
           onPress={onPlayAll}
           accessibilityRole="button"
-          accessibilityLabel="전체 재생"
-          className="px-4 py-2 bg-accent rounded-full">
-          <Text className="text-onAccent text-xs font-bold">전체 재생</Text>
+          accessibilityLabel={t('playlist.playAll')}
+          className="px-5 py-2.5 bg-accent rounded-full">
+          <Text className="text-onAccent text-[13px] font-bold">{t('playlist.playAll')}</Text>
         </TouchableOpacity>
       </View>
 

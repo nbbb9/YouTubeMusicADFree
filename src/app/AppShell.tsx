@@ -3,7 +3,7 @@ import {BackHandler, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {HeadlessYoutubeCore, useYoutubeSession} from '@/core/youtube';
-import {MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT} from '@/design';
+import {MINI_PLAYER_HEIGHT, Reveal, ScreenTransition, TAB_BAR_HEIGHT} from '@/design';
 import {AccountSheet} from '@/features/auth/components/AccountSheet';
 import {SignInOverlay} from '@/features/auth/components/SignInOverlay';
 import {PlaylistVisibilitySheet} from '@/features/library/components/PlaylistVisibilitySheet';
@@ -15,6 +15,7 @@ import {PlaylistQueueSheet} from '@/features/player/components/PlaylistQueueShee
 import {SleepTimerSheet} from '@/features/player/components/SleepTimerSheet';
 import {useSleepTimer} from '@/features/player/useSleepTimer';
 import {PlayerScreen} from '@/features/player/screens/PlayerScreen';
+import {SettingsScreen} from '@/features/settings/screens/SettingsScreen';
 import type {AppTab, Playlist, PlaylistTrack} from '@/types';
 
 import {AppHeader} from './components/AppHeader';
@@ -171,7 +172,7 @@ export const AppShell = () => {
         setOpenedPlaylist(null);
         return true;
       }
-      if (tab === 'LIBRARY') {
+      if (tab !== 'PLAYER') {
         setTab('PLAYER');
         return true;
       }
@@ -246,28 +247,34 @@ export const AppShell = () => {
 
       {/* 미니 플레이어는 absolute 로 떠 있으므로 그만큼 자리를 비워 준다. */}
       <View className="flex-1" style={showMiniPlayer ? styles.withMiniPlayer : undefined}>
-        {tab === 'PLAYER' ? (
-        <PlayerScreen
-          track={state.track}
-          onToggle={actions.toggle}
-          onNext={actions.next}
-          onPrev={actions.prev}
-          onSeek={actions.seek}
-          onSwipeUp={() => setQueueOpen(true)}
-        />
-        ) : (
-          renderLibraryTab()
-        )}
+        <ScreenTransition id={openedPlaylist ? `${tab}:${openedPlaylist.id}` : tab}>
+          {tab === 'PLAYER' ? (
+            <PlayerScreen
+              track={state.track}
+              onToggle={actions.toggle}
+              onNext={actions.next}
+              onPrev={actions.prev}
+              onSeek={actions.seek}
+              onSwipeUp={() => setQueueOpen(true)}
+              onOpenLibrary={() => handleTabSelect('LIBRARY')}
+            />
+          ) : tab === 'SETTINGS' ? (
+            <SettingsScreen />
+          ) : (
+            renderLibraryTab()
+          )}
+        </ScreenTransition>
       </View>
 
       {/*
         미니 플레이어. 전체 플레이어와 같은 track 하나를 읽으므로 두 화면이
         어긋날 수 없다. 플레이어 탭에서는 같은 내용이 크게 떠 있으므로 감춘다.
       */}
-      {showMiniPlayer ? (
-        <View
-          className="absolute left-0 right-0"
-          style={{bottom: insets.bottom + TAB_BAR_HEIGHT}}>
+      <View
+        className="absolute left-0 right-0"
+        pointerEvents="box-none"
+        style={{bottom: insets.bottom + TAB_BAR_HEIGHT}}>
+        <Reveal visible={showMiniPlayer}>
           <MiniPlayer
             track={state.track}
             onExpand={() => setTab('PLAYER')}
@@ -275,8 +282,8 @@ export const AppShell = () => {
             onNext={actions.next}
             onPrev={actions.prev}
           />
-        </View>
-      ) : null}
+        </Reveal>
+      </View>
 
       <TabBar current={tab} bottomInset={insets.bottom} onSelect={handleTabSelect} />
 
@@ -284,10 +291,7 @@ export const AppShell = () => {
         재생 엔진. 항상 마운트된 상태를 유지해야 하므로 조건부 렌더링하지 않고
         스타일만 바꿔 로그인 시 전면으로 끌어올린다(언마운트하면 세션이 날아간다).
       */}
-      <HeadlessYoutubeCore
-        {...coreProps}
-        visibleTopInset={insets.top + SIGN_IN_HEADER_HEIGHT}
-      />
+      <HeadlessYoutubeCore {...coreProps} visibleTopInset={insets.top + SIGN_IN_HEADER_HEIGHT} />
 
       {state.isSignInVisible ? (
         <SignInOverlay topInset={insets.top} onClose={actions.closeSignIn} />

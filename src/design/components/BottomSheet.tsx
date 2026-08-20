@@ -2,6 +2,8 @@ import React, {useEffect, useMemo, useRef} from 'react';
 import {Animated, Easing, PanResponder, Pressable, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
+import {useTranslate} from '@/i18n';
+
 interface BottomSheetProps {
   visible: boolean;
   onClose(): void;
@@ -24,12 +26,8 @@ const DISMISS_DISTANCE = 80;
  * Modal 을 쓰지 않는 이유: 이 시트는 화면 안에서 올라오는 것이라 상단 헤더나
  * 탭바와 같은 층에 있어야 자연스럽다. Modal 은 별도 창이라 그 관계가 끊긴다.
  */
-export const BottomSheet = ({
-  visible,
-  onClose,
-  heightRatio = 0.72,
-  children,
-}: BottomSheetProps) => {
+export const BottomSheet = ({visible, onClose, heightRatio = 0.72, children}: BottomSheetProps) => {
+  const t = useTranslate();
   const insets = useSafeAreaInsets();
 
   /* 0 = 완전히 열림, 1 = 완전히 닫힘. 비율로 두면 높이를 몰라도 된다. */
@@ -91,7 +89,7 @@ export const BottomSheet = ({
           style={StyleSheet.absoluteFill}
           onPress={onClose}
           accessibilityRole="button"
-          accessibilityLabel="닫기"
+          accessibilityLabel={t('common.close')}
         />
       </Animated.View>
 

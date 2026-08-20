@@ -3,6 +3,7 @@ import ReactTestRenderer from 'react-test-renderer';
 import {Text} from 'react-native';
 
 import {MiniPlayer} from '@/features/player/components/MiniPlayer';
+import {renderWithTheme} from './support/renderWithTheme';
 import {EMPTY_TRACK} from '@/config';
 import type {TrackState} from '@/types';
 
@@ -17,13 +18,8 @@ const textsOf = (tree: ReactTestRenderer.ReactTestRenderer): string[] =>
     );
   });
 
-const render = async (props: Parameters<typeof MiniPlayer>[0]) => {
-  let tree!: ReactTestRenderer.ReactTestRenderer;
-  await ReactTestRenderer.act(() => {
-    tree = ReactTestRenderer.create(<MiniPlayer {...props} />);
-  });
-  return tree;
-};
+const render = (props: Parameters<typeof MiniPlayer>[0]) =>
+  renderWithTheme(<MiniPlayer {...props} />);
 
 const noop = () => {};
 

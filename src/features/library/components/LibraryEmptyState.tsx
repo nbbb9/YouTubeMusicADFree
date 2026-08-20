@@ -2,6 +2,7 @@ import React from 'react';
 import {ActivityIndicator, Text, View} from 'react-native';
 
 import {useTheme} from '@/design';
+import {useTranslate} from '@/i18n';
 
 interface LibraryEmptyStateProps {
   isLoading: boolean;
@@ -9,13 +10,14 @@ interface LibraryEmptyStateProps {
 }
 
 export const LibraryEmptyState = ({isLoading, isLoggedIn}: LibraryEmptyStateProps) => {
+  const t = useTranslate();
   const {colors} = useTheme();
 
   if (isLoading) {
     return (
       <View className="items-center py-16">
         <ActivityIndicator color={colors.content} />
-        <Text className="text-contentSubtle mt-4">보관함을 불러오는 중…</Text>
+        <Text className="text-contentSubtle mt-4">{t('library.loading')}</Text>
       </View>
     );
   }
@@ -23,9 +25,7 @@ export const LibraryEmptyState = ({isLoading, isLoggedIn}: LibraryEmptyStateProp
   return (
     <View className="items-center py-16 px-6">
       <Text className="text-contentSubtle text-center">
-        {isLoggedIn
-          ? '재생목록이 없습니다.\n당겨서 새로고침해 보세요.'
-          : '로그인하면 내 재생목록이 표시됩니다.'}
+        {isLoggedIn ? t('library.empty') : t('library.signInHint')}
       </Text>
     </View>
   );

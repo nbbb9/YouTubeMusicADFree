@@ -1,5 +1,7 @@
 module.exports = {
   preset: '@react-native/jest-preset',
+  // __tests__/support 는 도우미다. 테스트 파일이 아니다.
+  testPathIgnorePatterns: ['/node_modules/', '<rootDir>/__tests__/support/'],
   moduleNameMapper: {
     // NativeWind 의 global.css 는 Metro 가 처리한다. Jest 에서는 무시한다.
     '\\.css$': '<rootDir>/__mocks__/styleMock.js',

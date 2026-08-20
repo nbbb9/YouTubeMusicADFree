@@ -96,9 +96,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
      * 반대로 로그인은 데스크톱 UA 로 하면 구글이 임베디드 WebView 로 탐지해 차단한다.
      * 그래서 두 UA 를 상황에 따라 갈아 끼운다.
      */
-    const userAgent = visible
-      ? userAgents.getSignInUserAgent()
-      : userAgents.getDesktopUserAgent();
+    const userAgent = visible ? userAgents.getSignInUserAgent() : userAgents.getDesktopUserAgent();
 
     /**
      * 웹뷰 안의 브릿지 API 를 호출한다. 브릿지가 아직 없으면 조용히 무시된다.
@@ -110,9 +108,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
      */
     const call = useCallback((method: string, ...args: unknown[]) => {
       const argList = args.map(arg => JSON.stringify(arg)).join(',');
-      evaluateInWebViews(
-        `try{window.__YTM&&window.__YTM.${method}(${argList});}catch(e){};true;`,
-      );
+      evaluateInWebViews(`try{window.__YTM&&window.__YTM.${method}(${argList});}catch(e){};true;`);
     }, []);
 
     /**
@@ -145,8 +141,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
         resync: () => call('resync'),
         nudge: () => call('nudge'),
         reload: () => webViewRef.current?.reload(),
-        openLibrary: () =>
-          navigate('window.__YTM.openLibrary();', YT_LIBRARY_URL),
+        openLibrary: () => navigate('window.__YTM.openLibrary();', YT_LIBRARY_URL),
         /*
          * SPA 라우팅이 아니라 항상 전체 로드다. 로그인 진입/이탈 시에만 호출되는데,
          * 그 순간 User-Agent 가 바뀌므로 반드시 새 요청이 나가야 새 UA 가 적용된다.
