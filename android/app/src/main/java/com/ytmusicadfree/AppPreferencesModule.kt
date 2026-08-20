@@ -1,6 +1,7 @@
 package com.ytmusicadfree
 
 import android.content.Context
+import java.util.Locale
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
@@ -30,6 +31,14 @@ class AppPreferencesModule(
             ?: EMPTY_JSON_ARRAY),
         KEY_SLEEP_TIMER to (preferences.getString(KEY_SLEEP_TIMER, EMPTY_JSON_OBJECT)
             ?: EMPTY_JSON_OBJECT),
+        KEY_APPEARANCE_THEME to (preferences.getString(KEY_APPEARANCE_THEME, DEFAULT_THEME)
+            ?: DEFAULT_THEME),
+        KEY_LANGUAGE to (preferences.getString(KEY_LANGUAGE, DEFAULT_LANGUAGE)
+            ?: DEFAULT_LANGUAGE),
+        // 'system' 을 고른 사용자를 어느 말로 맞이할지는 기기가 정한다.
+        KEY_DEVICE_LANGUAGE to Locale.getDefault().language,
+        // 설정 화면에 그대로 보여 준다. 지금 깔려 있는 APK 의 값이라 어긋날 일이 없다.
+        KEY_APP_VERSION to BuildConfig.VERSION_NAME,
     )
 
     /** 'light' | 'dark' | 'system' */
@@ -58,6 +67,18 @@ class AppPreferencesModule(
         preferences.edit().putString(KEY_SLEEP_TIMER, json).apply()
     }
 
+    /** 색 테마 이름. */
+    @ReactMethod
+    fun setAppearanceTheme(value: String) {
+        preferences.edit().putString(KEY_APPEARANCE_THEME, value).apply()
+    }
+
+    /** 화면 언어. 'system' 이면 기기 설정을 따른다. */
+    @ReactMethod
+    fun setLanguage(value: String) {
+        preferences.edit().putString(KEY_LANGUAGE, value).apply()
+    }
+
     companion object {
         const val NAME = "AppPreferences"
 
@@ -68,5 +89,11 @@ class AppPreferencesModule(
         private const val EMPTY_JSON_ARRAY = "[]"
         private const val KEY_SLEEP_TIMER = "sleepTimer"
         private const val EMPTY_JSON_OBJECT = "{}"
+        private const val KEY_APPEARANCE_THEME = "appearanceTheme"
+        private const val DEFAULT_THEME = "classic"
+        private const val KEY_LANGUAGE = "language"
+        private const val DEFAULT_LANGUAGE = "system"
+        private const val KEY_DEVICE_LANGUAGE = "deviceLanguage"
+        private const val KEY_APP_VERSION = "appVersion"
     }
 }

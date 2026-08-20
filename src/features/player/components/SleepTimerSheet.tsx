@@ -2,6 +2,7 @@ import React, {useCallback} from 'react';
 import {Pressable, ScrollView, Switch, Text, TouchableOpacity, View} from 'react-native';
 
 import {BottomSheet, PillButton, useTheme} from '@/design';
+import {useTranslate} from '@/i18n';
 import type {Playlist} from '@/types';
 
 import type {SleepTimerSettings} from '../sleepTimerRepository';
@@ -43,6 +44,7 @@ export const SleepTimerSheet = ({
   onStop,
 }: SleepTimerSheetProps) => {
   const {colors} = useTheme();
+  const t = useTranslate();
 
   const hours = Math.floor(settings.durationMinutes / 60);
   const minutes = settings.durationMinutes % 60;
@@ -52,29 +54,26 @@ export const SleepTimerSheet = ({
     [onChange, settings],
   );
 
-  const canStart =
-    !!settings.playlistId && !status.isRunning && !status.isWaitingForPlayback;
+  const canStart = !!settings.playlistId && !status.isRunning && !status.isWaitingForPlayback;
   const fadeAllowed = canFadeOut(settings.durationMinutes);
 
   return (
     <BottomSheet visible={visible} onClose={onClose}>
       <View className="flex-row items-center justify-between px-5 pb-3">
         <View className="flex-1 mr-3">
-          <Text className="text-content text-lg font-bold tracking-tight">잠자기 모드</Text>
-          <Text className="text-contentSubtle text-xs mt-0.5">
-            {describeStatus(status)}
-          </Text>
+          <Text className="text-content text-lg font-bold tracking-tight">{t('sleep.title')}</Text>
+          <Text className="text-contentSubtle text-xs mt-0.5">{describeStatus(status, t)}</Text>
         </View>
 
         {status.isRunning || status.isWaitingForPlayback ? (
-          <PillButton label="중지" tone="surface" onPress={onStop} />
+          <PillButton label={t('common.stop')} tone="surface" onPress={onStop} />
         ) : (
-          <PillButton label="시작" onPress={onStart} />
+          <PillButton label={t('common.start')} onPress={onStart} />
         )}
       </View>
 
-      <ScrollView contentContainerClassName="px-5 pb-8">
-        <Section title="재생할 목록">
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="px-5 pb-8">
+        <Section title={t('sleep.playlistSection')}>
           {playlists.length ? (
             playlists.map(item => (
               <PlaylistOption
@@ -85,39 +84,35 @@ export const SleepTimerSheet = ({
               />
             ))
           ) : (
-            <Text className="text-contentSubtle text-sm py-2">
-              보관함을 먼저 불러오세요.
-            </Text>
+            <Text className="text-contentSubtle text-sm py-2">{t('sleep.noPlaylists')}</Text>
           )}
         </Section>
 
-        <Section title="재생 시간">
+        <Section title={t('sleep.durationSection')}>
           <Stepper
-            label="시간"
+            label={t('sleep.hoursLabel')}
             value={hours}
-            display={`${hours}시간`}
+            display={t('sleep.hoursValue', {count: hours})}
             onDecrease={() => setDuration(settings.durationMinutes - 60)}
             onIncrease={() => setDuration(settings.durationMinutes + 60)}
           />
           <Stepper
-            label="분"
+            label={t('sleep.minutesLabel')}
             value={minutes}
-            display={`${minutes}분`}
+            display={t('sleep.minutesValue', {count: minutes})}
             onDecrease={() => setDuration(settings.durationMinutes - MINUTE_STEP)}
             onIncrease={() => setDuration(settings.durationMinutes + MINUTE_STEP)}
           />
         </Section>
 
-        <Section title="끝맺음">
+        <Section title={t('sleep.endingSection')}>
           <View className="flex-row items-center justify-between py-2">
             <View className="flex-1 mr-3">
               <Text className={`text-base ${fadeAllowed ? 'text-content' : 'text-contentFaint'}`}>
-                서서히 소리 줄이기
+                {t('sleep.fadeTitle')}
               </Text>
               <Text className="text-contentSubtle text-xs mt-0.5">
-                {fadeAllowed
-                  ? '끝나기 전 마지막 구간에서 음량을 천천히 낮춥니다'
-                  : `${MIN_FADE_MINUTES}분 이상일 때만 쓸 수 있습니다`}
+                {fadeAllowed ? t('sleep.fadeOn') : t('sleep.fadeOff', {count: MIN_FADE_MINUTES})}
               </Text>
             </View>
             {/*
@@ -144,25 +139,31 @@ export const SleepTimerSheet = ({
   );
 };
 
-function describeStatus(status: SleepTimerSnapshot): string {
+/** 문구는 t 로 받는다 —— 이 함수들이 어느 말인지 알 필요는 없다. */
+type Translate = ReturnType<typeof useTranslate>;
+
+function describeStatus(status: SleepTimerSnapshot, t: Translate): string {
   if (status.isWaitingForPlayback) {
     /* 광고와 로딩은 세지 않는다. 소리가 나야 시작한다. */
-    return '소리가 나기 시작하면 셉니다';
+    return t('sleep.waiting');
   }
   if (!status.isRunning) {
-    return '정해진 시간이 지나면 재생만 멈춥니다';
+    return t('sleep.idle');
   }
-  return `${formatRemaining(status.remainingMs)} 뒤에 멈춥니다${
-    status.isFading ? ' · 소리 줄이는 중' : ''
-  }`;
+  return (
+    t('sleep.running', {time: formatRemaining(status.remainingMs, t)}) +
+    (status.isFading ? t('sleep.fading') : '')
+  );
 }
 
 /** m분 / h시간 m분 */
-function formatRemaining(ms: number): string {
+function formatRemaining(ms: number, t: Translate): string {
   const totalMinutes = Math.ceil(ms / 60_000);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
-  return hours > 0 ? `${hours}시간 ${minutes}분` : `${minutes}분`;
+  return hours > 0
+    ? t('sleep.durationHM', {hours, minutes})
+    : t('sleep.minutesValue', {count: minutes});
 }
 
 const Section = ({title, children}: {title: string; children: React.ReactNode}) => (
@@ -212,29 +213,25 @@ const Stepper = ({
   display: string;
   onDecrease(): void;
   onIncrease(): void;
-}) => (
-  <View className="flex-row items-center justify-between py-2">
-    <Text className="text-content text-base">{label}</Text>
+}) => {
+  const t = useTranslate();
 
-    <View className="flex-row items-center">
-      <StepButton label={`${label} 줄이기`} glyph="−" onPress={onDecrease} />
-      <Text className="text-content text-base font-semibold w-20 text-center tabular-nums">
-        {display}
-      </Text>
-      <StepButton label={`${label} 늘리기`} glyph="+" onPress={onIncrease} />
+  return (
+    <View className="flex-row items-center justify-between py-2">
+      <Text className="text-content text-base">{label}</Text>
+
+      <View className="flex-row items-center">
+        <StepButton label={t('sleep.decrease', {label})} glyph="−" onPress={onDecrease} />
+        <Text className="text-content text-base font-semibold w-20 text-center tabular-nums">
+          {display}
+        </Text>
+        <StepButton label={t('sleep.increase', {label})} glyph="+" onPress={onIncrease} />
+      </View>
     </View>
-  </View>
-);
+  );
+};
 
-const StepButton = ({
-  label,
-  glyph,
-  onPress,
-}: {
-  label: string;
-  glyph: string;
-  onPress(): void;
-}) => (
+const StepButton = ({label, glyph, onPress}: {label: string; glyph: string; onPress(): void}) => (
   <TouchableOpacity
     onPress={onPress}
     activeOpacity={0.6}

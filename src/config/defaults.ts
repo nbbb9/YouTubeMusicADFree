@@ -4,7 +4,7 @@ import type {TrackState, UserProfile} from '@/types';
 /** 아직 아무것도 재생하지 않은 상태. */
 export const EMPTY_TRACK: TrackState = {
   videoId: '',
-  title: '재생 대기 중',
+  title: '',
   artist: '',
   coverUrl: '',
   isPlaying: false,

@@ -1,6 +1,7 @@
 import React from 'react';
 import {Text, View} from 'react-native';
 
+import {useTranslate} from '@/i18n';
 import type {Diagnostics} from '@/types';
 
 interface DiagnosticsPanelProps {
@@ -15,22 +16,31 @@ interface DiagnosticsPanelProps {
  *   - browse 0건  -> 라우팅/네트워크 단계에서 실패
  *   - 파싱 0개    -> 응답은 받았지만 구조가 바뀜
  */
-export const DiagnosticsPanel = ({diagnostics}: DiagnosticsPanelProps) => (
-  <View className="mt-8 p-3 bg-surface rounded-card">
-    <Text className="text-contentFaint text-xs font-bold">진단</Text>
+export const DiagnosticsPanel = ({diagnostics}: DiagnosticsPanelProps) => {
+  const t = useTranslate();
 
-    <Text className="text-contentSubtle text-xs mt-1">경로 {diagnostics.path}</Text>
+  return (
+    <View className="mt-8 p-3 bg-surface rounded-card">
+      <Text className="text-contentFaint text-xs font-bold">{t('diagnostics.title')}</Text>
 
-    <Text className="text-contentSubtle text-xs">
-      로그인 {yesNo(diagnostics.loggedIn)} · 인증확보 {yesNo(diagnostics.authCaptured)} · 직접호출{' '}
-      {diagnostics.directStatus || '-'}
-    </Text>
+      <Text className="text-contentSubtle text-xs mt-1">
+        {t('diagnostics.path', {path: diagnostics.path})}
+      </Text>
 
-    <Text className="text-contentSubtle text-xs">
-      browse {diagnostics.browseSeen}건 · 초기데이터 {yesNo(diagnostics.initialDataSeen)} · 파싱{' '}
-      {diagnostics.lastFound}개{diagnostics.navFallback ? ' · SPA실패' : ''}
-    </Text>
-  </View>
-);
+      <Text className="text-contentSubtle text-xs">
+        {t('diagnostics.loggedIn')} {yesNo(diagnostics.loggedIn)} · {t('diagnostics.authCaptured')}{' '}
+        {yesNo(diagnostics.authCaptured)} · {t('diagnostics.directCall')}{' '}
+        {diagnostics.directStatus || '-'}
+      </Text>
+
+      <Text className="text-contentSubtle text-xs">
+        {t('diagnostics.browse', {count: diagnostics.browseSeen})} · {t('diagnostics.initialData')}{' '}
+        {yesNo(diagnostics.initialDataSeen)} · {t('diagnostics.parsed')}{' '}
+        {t('diagnostics.found', {count: diagnostics.lastFound})}
+        {diagnostics.navFallback ? t('diagnostics.navFallback') : ''}
+      </Text>
+    </View>
+  );
+};
 
 const yesNo = (value: boolean) => (value ? 'O' : 'X');

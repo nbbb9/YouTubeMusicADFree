@@ -3,6 +3,7 @@ import {FlatList, Text, View} from 'react-native';
 
 import {BottomSheet} from '@/design';
 import {TrackRow} from '@/features/library/components/TrackRow';
+import {useTranslate} from '@/i18n';
 import type {PlaylistTrack} from '@/types';
 
 interface PlaylistQueueSheetProps {
@@ -15,7 +16,7 @@ interface PlaylistQueueSheetProps {
 }
 
 /** 목록 항목 하나의 대략적인 높이. 스크롤 위치를 계산하는 데 쓴다. */
-const ROW_HEIGHT = 64;
+const ROW_HEIGHT = 80;
 
 /**
  * 지금 재생 중인 재생목록을 보여 주는 시트.
@@ -30,6 +31,7 @@ export const PlaylistQueueSheet = ({
   onClose,
   onSelectTrack,
 }: PlaylistQueueSheetProps) => {
+  const t = useTranslate();
   const listRef = useRef<FlatList<PlaylistTrack>>(null);
 
   /*
@@ -65,8 +67,8 @@ export const PlaylistQueueSheet = ({
 
   return (
     <BottomSheet visible={visible} onClose={onClose}>
-      <Text className="text-content text-lg font-bold tracking-tight px-5 pb-2">
-        재생 목록
+      <Text className="text-content text-[22px] font-extrabold tracking-tight px-5 pb-3">
+        {t('queue.title')}
       </Text>
 
       {tracks.length ? (
@@ -82,13 +84,12 @@ export const PlaylistQueueSheet = ({
           })}
           /* 목록이 짧거나 항목 높이가 달라 위치 계산이 빗나가도 앱이 죽지 않게 한다. */
           onScrollToIndexFailed={() => {}}
+          showsVerticalScrollIndicator={false}
           contentContainerClassName="px-2 pb-6"
         />
       ) : (
         <View className="flex-1 items-center justify-center px-8">
-          <Text className="text-contentSubtle text-sm text-center">
-            재생 목록이 아직 없습니다.{'\n'}보관함에서 목록을 골라 재생해 보세요.
-          </Text>
+          <Text className="text-contentSubtle text-sm text-center">{t('queue.empty')}</Text>
         </View>
       )}
     </BottomSheet>

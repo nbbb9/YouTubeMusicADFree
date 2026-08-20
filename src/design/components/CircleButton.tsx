@@ -1,5 +1,7 @@
 import React from 'react';
-import {Text, TouchableOpacity} from 'react-native';
+import {Animated, Pressable, Text} from 'react-native';
+
+import {usePressScale} from '../usePressScale';
 
 type CircleButtonSize = 'sm' | 'md' | 'lg';
 type CircleButtonTone = 'accent' | 'surface';
@@ -42,12 +44,21 @@ export const CircleButton = ({
   accessibilityLabel,
   size = 'md',
   tone = 'surface',
-}: CircleButtonProps) => (
-  <TouchableOpacity
-    onPress={onPress}
-    accessibilityRole="button"
-    accessibilityLabel={accessibilityLabel}
-    className={`${SIZE_CLASS[size]} ${TONE_CLASS[tone]} rounded-full items-center justify-center`}>
-    <Text className={`${GLYPH_CLASS[size]} ${TONE_GLYPH_CLASS[tone]} font-bold`}>{glyph}</Text>
-  </TouchableOpacity>
-);
+}: CircleButtonProps) => {
+  const press = usePressScale();
+
+  return (
+    <Pressable
+      onPress={onPress}
+      onPressIn={press.onPressIn}
+      onPressOut={press.onPressOut}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}>
+      <Animated.View
+        style={press.style}
+        className={`${SIZE_CLASS[size]} ${TONE_CLASS[tone]} rounded-full items-center justify-center`}>
+        <Text className={`${GLYPH_CLASS[size]} ${TONE_GLYPH_CLASS[tone]} font-bold`}>{glyph}</Text>
+      </Animated.View>
+    </Pressable>
+  );
+};

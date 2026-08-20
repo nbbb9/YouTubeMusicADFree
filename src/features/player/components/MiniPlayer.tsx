@@ -1,8 +1,8 @@
 import React from 'react';
-import {ActivityIndicator, Image, Text, TouchableOpacity, View} from 'react-native';
+import {ActivityIndicator, Text, TouchableOpacity, View} from 'react-native';
 
-import {EMPTY_TRACK} from '@/config';
-import {useTheme} from '@/design';
+import {FadeInImage, useTheme} from '@/design';
+import {useTranslate} from '@/i18n';
 import type {TrackState} from '@/types';
 
 interface MiniPlayerProps {
@@ -21,6 +21,7 @@ interface MiniPlayerProps {
  * 읽을 뿐이라, 둘이 어긋날 수가 없다.
  */
 export const MiniPlayer = ({track, onExpand, onToggle, onNext, onPrev}: MiniPlayerProps) => {
+  const t = useTranslate();
   const {colors} = useTheme();
 
   return (
@@ -29,17 +30,10 @@ export const MiniPlayer = ({track, onExpand, onToggle, onNext, onPrev}: MiniPlay
         onPress={onExpand}
         activeOpacity={0.7}
         accessibilityRole="button"
-        accessibilityLabel="플레이어 열기"
+        accessibilityLabel={t('player.open')}
         className="flex-row items-center flex-1 mr-2">
         <View className="w-11 h-11 rounded-lg bg-surfaceRaised overflow-hidden">
-          {track.coverUrl ? (
-            <Image
-              source={{uri: track.coverUrl}}
-              className="w-11 h-11"
-              resizeMode="cover"
-              accessibilityIgnoresInvertColors
-            />
-          ) : null}
+          {track.coverUrl ? <FadeInImage uri={track.coverUrl} className="w-11 h-11" /> : null}
 
           {track.isLoading ? (
             <View className="absolute inset-0 items-center justify-center bg-black/45">
@@ -50,38 +44,30 @@ export const MiniPlayer = ({track, onExpand, onToggle, onNext, onPrev}: MiniPlay
 
         <View className="flex-1 ml-3">
           <Text className="text-content text-sm font-semibold" numberOfLines={1}>
-            {track.title || EMPTY_TRACK.title}
+            {track.title || t('player.nothingTitle')}
           </Text>
           <Text
             className={
               track.isLoading ? 'text-brand text-xs mt-0.5' : 'text-contentSubtle text-xs mt-0.5'
             }
             numberOfLines={1}>
-            {track.isLoading ? '재생 준비 중…' : track.artist}
+            {track.isLoading ? t('player.preparing') : track.artist}
           </Text>
         </View>
       </TouchableOpacity>
 
-      <MiniControl label="이전 곡" glyph="⏮" onPress={onPrev} />
+      <MiniControl label={t('player.prev')} glyph="⏮" onPress={onPrev} />
       <MiniControl
-        label={track.isPlaying ? '일시정지' : '재생'}
+        label={track.isPlaying ? t('player.pause') : t('player.play')}
         glyph={track.isPlaying ? '❚❚' : '▶'}
         onPress={onToggle}
       />
-      <MiniControl label="다음 곡" glyph="⏭" onPress={onNext} />
+      <MiniControl label={t('player.next')} glyph="⏭" onPress={onNext} />
     </View>
   );
 };
 
-const MiniControl = ({
-  label,
-  glyph,
-  onPress,
-}: {
-  label: string;
-  glyph: string;
-  onPress(): void;
-}) => (
+const MiniControl = ({label, glyph, onPress}: {label: string; glyph: string; onPress(): void}) => (
   <TouchableOpacity
     onPress={onPress}
     activeOpacity={0.6}

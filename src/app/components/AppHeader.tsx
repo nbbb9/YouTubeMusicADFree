@@ -1,7 +1,8 @@
 import React from 'react';
-import {Image, Text, TouchableOpacity, View} from 'react-native';
+import {Text, TouchableOpacity, View} from 'react-native';
 
-import {PillButton, SleepIcon, ThemeIcon, useTheme} from '@/design';
+import {FadeInImage, PillButton, SleepIcon, useTheme} from '@/design';
+import {useTranslate} from '@/i18n';
 import type {UserProfile} from '@/types';
 
 interface AppHeaderProps {
@@ -25,13 +26,16 @@ export const AppHeader = ({
   onSleepPress,
   isSleepTimerRunning,
 }: AppHeaderProps) => {
-  const {colors, isDark, toggle} = useTheme();
+  const {colors} = useTheme();
+  const t = useTranslate();
 
   /*
    * 이름은 계정 메뉴에서 받아온다. 아직 도착하지 않았으면 이름 자리에
    * 가짜 문구를 넣지 않고 "로그인됨"으로 둔다 —— 잘못된 이름을 보여 주는 것보다 낫다.
    */
-  const label = profile.isLoggedIn ? profile.name || '로그인됨' : '로그인이 필요합니다';
+  const label = profile.isLoggedIn
+    ? profile.name || t('header.signedIn')
+    : t('header.signInRequired');
 
   const identity = (
     <>
@@ -41,13 +45,7 @@ export const AppHeader = ({
          * 그래야 사진이 도착하는 순간 옆의 이름이 밀리지 않는다.
          */
         <View className="w-9 h-9 rounded-full mr-3 bg-surfaceRaised overflow-hidden">
-          {profile.avatarUrl ? (
-            <Image
-              source={{uri: profile.avatarUrl}}
-              className="w-9 h-9"
-              accessibilityIgnoresInvertColors
-            />
-          ) : null}
+          {profile.avatarUrl ? <FadeInImage uri={profile.avatarUrl} className="w-9 h-9" /> : null}
         </View>
       ) : null}
 
@@ -57,7 +55,7 @@ export const AppHeader = ({
         </Text>
         {adsBlocked > 0 ? (
           <Text className="text-success text-xs mt-0.5 font-medium">
-            광고 {adsBlocked}건 차단됨
+            {t('header.adsBlocked', {count: adsBlocked})}
           </Text>
         ) : null}
       </View>
@@ -75,7 +73,7 @@ export const AppHeader = ({
           onPress={onProfilePress}
           activeOpacity={0.7}
           accessibilityRole="button"
-          accessibilityLabel="계정 정보"
+          accessibilityLabel={t('header.account')}
           className="flex-row items-center flex-1 mr-3">
           {identity}
         </TouchableOpacity>
@@ -88,34 +86,19 @@ export const AppHeader = ({
         onPress={onSleepPress}
         activeOpacity={0.7}
         accessibilityRole="button"
-        accessibilityLabel="잠자기 모드"
+        accessibilityLabel={t('header.sleep')}
         accessibilityState={{selected: isSleepTimerRunning}}
         hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
-        className={`w-10 h-10 mr-2 rounded-full items-center justify-center ${
+        className={`w-10 h-10 rounded-full items-center justify-center ${
           isSleepTimerRunning ? 'bg-brand' : 'bg-surface'
         }`}>
         <SleepIcon color={isSleepTimerRunning ? colors.onAccent : colors.contentMuted} />
       </TouchableOpacity>
 
-      <TouchableOpacity
-        onPress={toggle}
-        activeOpacity={0.7}
-        accessibilityRole="button"
-        accessibilityLabel={isDark ? '라이트 모드로 전환' : '다크 모드로 전환'}
-        hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
-        className="w-10 h-10 rounded-full bg-surface items-center justify-center">
-        <ThemeIcon
-          isDark={isDark}
-          color={colors.contentMuted}
-          // 초승달의 파인 부분을 버튼 배경과 같은 색으로 메운다.
-          backgroundColor={colors.surface}
-        />
-      </TouchableOpacity>
-
       {/* 로그인한 뒤에는 '계정 전환'이 계정 정보 팝업 안으로 들어간다. */}
       {profile.isLoggedIn ? null : (
         <View className="ml-2">
-          <PillButton label="로그인" onPress={onSignInPress} />
+          <PillButton label={t('common.signIn')} onPress={onSignInPress} />
         </View>
       )}
     </View>

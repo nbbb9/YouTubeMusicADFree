@@ -32,4 +32,4 @@ export interface YoutubeController {
 }
 
 /** 하단 탭. 화면이 늘어나면 여기에 추가한다. */
-export type AppTab = 'PLAYER' | 'LIBRARY';
+export type AppTab = 'PLAYER' | 'LIBRARY' | 'SETTINGS';
