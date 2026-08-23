@@ -6,6 +6,10 @@ import {HeadlessYoutubeCore, useYoutubeSession} from '@/core/youtube';
 import {MINI_PLAYER_HEIGHT, Reveal, ScreenTransition, TAB_BAR_HEIGHT} from '@/design';
 import {AccountSheet} from '@/features/auth/components/AccountSheet';
 import {SignInOverlay} from '@/features/auth/components/SignInOverlay';
+import {SignInScreen} from '@/features/auth/screens/SignInScreen';
+import {SplashScreen} from '@/features/auth/screens/SplashScreen';
+import {profileForSession} from '@/features/auth/sessionPolicy';
+import {useSessionGate} from '@/features/auth/useSessionGate';
 import {PlaylistVisibilitySheet} from '@/features/library/components/PlaylistVisibilitySheet';
 import {useHiddenPlaylists} from '@/features/library/useHiddenPlaylists';
 import {LibraryScreen} from '@/features/library/screens/LibraryScreen';
@@ -38,6 +42,10 @@ export const AppShell = () => {
   const t = useTranslate();
   const insets = useSafeAreaInsets();
   const {state, actions, coreProps} = useYoutubeSession();
+  /* 어느 화면을 그릴지는 여기서만 정한다. 판단 규칙은 sessionPolicy 가 갖고 있다. */
+  const sessionStatus = useSessionGate(state.sessionVerdict);
+  /* 화면은 판정을 따른다. 계정 이름이 늦게 와도 로그인 여부가 흔들리지 않는다. */
+  const profile = profileForSession(state.profile, sessionStatus);
 
   const [tab, setTab] = useState<AppTab>('PLAYER');
   /** 보관함 안에서 열어 본 재생목록. null 이면 목록 화면을 보여 준다. */
@@ -245,7 +253,7 @@ export const AppShell = () => {
       <LibraryScreen
         playlists={hidden.visible(state.playlists)}
         isLoading={state.isLibraryLoading}
-        isLoggedIn={state.profile.isLoggedIn}
+        isLoggedIn={profile.isLoggedIn}
         diagnostics={state.diagnostics}
         onOpen={handleOpenPlaylist}
         onPlay={handlePlayPlaylist}
@@ -255,10 +263,45 @@ export const AppShell = () => {
     );
   };
 
+  /*
+   * 세션 확인이 끝나기 전에는 본 화면을 그리지 않는다.
+   *
+   * 재생 엔진(HeadlessYoutubeCore)만은 어느 상태에서나 붙어 있어야 한다 ——
+   * 세션을 확인하는 주체가 그 웹뷰이고, 언마운트하면 확인 자체가 시작되지 않는다.
+   * 그래서 아래 세 갈래가 모두 같은 엔진을 껴안고 있다.
+   */
+  const engine = (
+    <>
+      <HeadlessYoutubeCore {...coreProps} visibleTopInset={insets.top + SIGN_IN_HEADER_HEIGHT} />
+      {state.isSignInVisible ? (
+        <SignInOverlay topInset={insets.top} onClose={actions.closeSignIn} />
+      ) : null}
+    </>
+  );
+
+  if (sessionStatus === 'checking') {
+    return (
+      <View className="flex-1 bg-canvas">
+        <SplashScreen />
+        {engine}
+      </View>
+    );
+  }
+
+  if (sessionStatus === 'signedOut') {
+    return (
+      <View className="flex-1 bg-canvas" style={{paddingTop: insets.top}}>
+        {/* 로그인 화면이 떠 있는 동안 로그인 웹뷰가 그 위로 올라온다. */}
+        {state.isSignInVisible ? null : <SignInScreen onSignIn={actions.openSignIn} />}
+        {engine}
+      </View>
+    );
+  }
+
   return (
     <View className="flex-1 bg-canvas" style={{paddingTop: insets.top}}>
       <AppHeader
-        profile={state.profile}
+        profile={profile}
         adsBlocked={state.adsBlocked}
         onProfilePress={() => {
           setAccountOpen(true);
@@ -311,15 +354,7 @@ export const AppShell = () => {
 
       <TabBar current={tab} bottomInset={insets.bottom} onSelect={handleTabSelect} />
 
-      {/*
-        재생 엔진. 항상 마운트된 상태를 유지해야 하므로 조건부 렌더링하지 않고
-        스타일만 바꿔 로그인 시 전면으로 끌어올린다(언마운트하면 세션이 날아간다).
-      */}
-      <HeadlessYoutubeCore {...coreProps} visibleTopInset={insets.top + SIGN_IN_HEADER_HEIGHT} />
-
-      {state.isSignInVisible ? (
-        <SignInOverlay topInset={insets.top} onClose={actions.closeSignIn} />
-      ) : null}
+      {engine}
 
       <PlaylistQueueSheet
         visible={isQueueOpen}
@@ -353,7 +388,7 @@ export const AppShell = () => {
 
       <AccountSheet
         visible={isAccountOpen}
-        profile={state.profile}
+        profile={profile}
         adsBlocked={state.adsBlocked}
         onClose={() => setAccountOpen(false)}
         accounts={state.accounts}

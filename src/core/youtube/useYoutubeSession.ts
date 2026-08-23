@@ -13,6 +13,7 @@ import type {
   Diagnostics,
   Playlist,
   PlaylistTracksPayload,
+  SessionVerdict,
   TrackState,
   UserProfile,
   YoutubeController,
@@ -38,6 +39,13 @@ export interface YoutubeSessionState {
   profile: UserProfile;
   /** 이 기기에 로그인된 계정들. 요청하기 전에는 빈 배열. */
   accounts: AccountOption[];
+  /**
+   * 웹뷰가 내린 세션 판정. null 은 "아직 확정 전"이다.
+   *
+   * profile.isLoggedIn 과 다르다. 저쪽은 확정 전에도 false 를 들고 있으므로
+   * 화면을 가를 근거로 쓰면 안 된다.
+   */
+  sessionVerdict: SessionVerdict | null;
   playlists: Playlist[];
   isLibraryLoading: boolean;
   isSignInVisible: boolean;
@@ -141,6 +149,7 @@ export function useYoutubeSession(): YoutubeSession {
   const [profile, setProfile] = useState<UserProfile>(EMPTY_PROFILE);
   /** 이 기기에 로그인된 계정들. 계정 팝업을 열 때만 채운다. */
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
+  const [sessionVerdict, setSessionVerdict] = useState<SessionVerdict | null>(null);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [isLibraryLoading, setLibraryLoading] = useState(false);
   const [isSignInVisible, setSignInVisible] = useState(false);
@@ -229,6 +238,10 @@ export function useYoutubeSession(): YoutubeSession {
     },
     [clearLibraryTimer],
   );
+
+  const handleSession = useCallback((verdict: SessionVerdict) => {
+    setSessionVerdict(verdict);
+  }, []);
 
   const handleAccounts = useCallback((next: AccountOption[]) => {
     setAccounts(next);
@@ -399,6 +412,8 @@ export function useYoutubeSession(): YoutubeSession {
     await sessionStore.clearSession();
     setProfile(EMPTY_PROFILE);
     setAccounts([]);
+    /* 페이지를 다시 받으면 브릿지가 새 판정을 보낸다. 그때까지는 모르는 상태다. */
+    setSessionVerdict(null);
     setPlaylists([]);
     setPlaylistTracks(null);
     controllerRef.current?.reload();
@@ -529,12 +544,14 @@ export function useYoutubeSession(): YoutubeSession {
       playlistTracks,
       isPlaylistLoading,
       accounts,
+      sessionVerdict,
     }),
     [
       track,
       isStarting,
       profile,
       accounts,
+      sessionVerdict,
       playlists,
       isLibraryLoading,
       isSignInVisible,
@@ -552,6 +569,7 @@ export function useYoutubeSession(): YoutubeSession {
       onTrack: setTrack,
       onProfile: handleProfile,
       onAccounts: handleAccounts,
+      onSession: handleSession,
       onLibrary: handleLibrary,
       onPlaylistTracks: handlePlaylistTracks,
       onAdBlocked: setAdsBlocked,
@@ -564,6 +582,7 @@ export function useYoutubeSession(): YoutubeSession {
       isSignInVisible,
       handleProfile,
       handleAccounts,
+      handleSession,
       handleLibrary,
       handlePlaylistTracks,
       handleNavigate,

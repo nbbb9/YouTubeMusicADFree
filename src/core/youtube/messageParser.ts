@@ -1,4 +1,10 @@
-import type {AccountOption, Playlist, PlaylistTrack, WebToNativeMessage} from '@/types';
+import type {
+  AccountOption,
+  Playlist,
+  PlaylistTrack,
+  SessionVerdict,
+  WebToNativeMessage,
+} from '@/types';
 import {asBoolean, asNumber, asString, isRecord} from '@/utils';
 
 /**
@@ -53,6 +59,14 @@ export function parseWebMessage(raw: string): WebToNativeMessage | null {
             },
           }
         : null;
+
+    case 'SESSION': {
+      /* 아는 두 값만 받는다. 모르는 값이 오면 판정이 없었던 것으로 친다. */
+      const status = isRecord(payload) ? asString(payload.status) : '';
+      return status === 'signedIn' || status === 'signedOut'
+        ? {type: 'SESSION', payload: status as SessionVerdict}
+        : null;
+    }
 
     case 'ACCOUNTS':
       return Array.isArray(payload) ? {type: 'ACCOUNTS', payload: toAccounts(payload)} : null;

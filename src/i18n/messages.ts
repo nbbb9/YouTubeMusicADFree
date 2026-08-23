@@ -40,6 +40,10 @@ export const ko = {
   'account.adsBlockedLabel': '차단한 광고',
   'account.adsBlockedValue': '{count}건',
   'account.signInTitle': '구글 로그인',
+  'splash.checking': '세션을 확인하는 중…',
+  'signIn.headline': '로그인하고 시작하기',
+  'signIn.body': '내 재생목록을 불러오려면 구글 계정이 필요합니다.',
+  'signIn.action': '구글 로그인으로 이동',
 
   'library.loading': '보관함을 불러오는 중…',
   'library.empty': '재생목록이 없습니다.\n당겨서 새로고침해 보세요.',
@@ -161,6 +165,10 @@ export const en: Messages = {
   'account.adsBlockedLabel': 'Ads blocked',
   'account.adsBlockedValue': '{count}',
   'account.signInTitle': 'Google sign-in',
+  'splash.checking': 'Checking your session…',
+  'signIn.headline': 'Sign in to get started',
+  'signIn.body': 'Your Google account is needed to load your playlists.',
+  'signIn.action': 'Go to Google sign-in',
 
   'library.loading': 'Loading your library…',
   'library.empty': 'No playlists yet.\nPull down to refresh.',
@@ -279,6 +287,10 @@ export const ja: Messages = {
   'account.adsBlockedLabel': 'ブロックした広告',
   'account.adsBlockedValue': '{count} 件',
   'account.signInTitle': 'Google ログイン',
+  'splash.checking': 'セッションを確認しています…',
+  'signIn.headline': 'ログインして始める',
+  'signIn.body': 'プレイリストを読み込むには Google アカウントが必要です。',
+  'signIn.action': 'Google ログインへ',
 
   'library.loading': 'ライブラリを読み込み中…',
   'library.empty': 'プレイリストがありません。\n引っ張って更新してください。',

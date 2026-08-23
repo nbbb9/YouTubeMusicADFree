@@ -8,6 +8,13 @@ import {NativeModules} from 'react-native';
  */
 export interface SessionStore {
   /**
+   * 쿠키 저장소를 읽을 수 있는가.
+   *
+   * 읽을 수 없는 환경에서 빈 목록을 "세션 없음"으로 읽으면, 멀쩡히 로그인된
+   * 사용자를 로그인 화면으로 보내게 된다. 근거로 쓰기 전에 이걸 먼저 본다.
+   */
+  isAvailable(): boolean;
+  /**
    * 남아 있는 세션 쿠키의 이름들. 값은 오지 않는다.
    *
    * 값은 곧 계정 자격증명이라 JS 로 건너오지 않게 막아 두었다. 로그아웃이
@@ -38,6 +45,7 @@ const native = (): SessionCookiesNativeModule | undefined =>
  * "지워졌다"고 착각하지는 않는다.
  */
 export const sessionStore: SessionStore = {
+  isAvailable: () => !!native(),
   readSessionCookieNames: () => native()?.readSessionCookieNames() ?? Promise.resolve([]),
   clearSession: () => native()?.clearSession() ?? Promise.resolve(),
 };

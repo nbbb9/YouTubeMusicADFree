@@ -68,3 +68,14 @@ export interface AccountOption {
   /** 이 계정으로 바꾸기 위해 이동할 주소(유튜브가 내려준 값). */
   signinUrl: string;
 }
+
+/**
+ * 세션 확인 상태.
+ *
+ * 'checking' 은 "아직 모른다"이지 "로그아웃"이 아니다. 둘을 한 값으로 뭉치면
+ * 확인이 끝나기 전에 로그인 화면이 한 번 번쩍인다.
+ */
+export type SessionStatus = 'checking' | 'signedIn' | 'signedOut';
+
+/** 웹뷰가 내린 결론. 'checking' 은 올 수 없다 —— 확정됐을 때만 보낸다. */
+export type SessionVerdict = Exclude<SessionStatus, 'checking'>;

@@ -384,7 +384,12 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
 
 // ────────────────────────────────────────────────────────────────
 describe('BridgeScriptlet', () => {
-  const boot = (pathname = '/feed/playlists', initialData?: unknown) => {
+  const boot = (
+    pathname = '/feed/playlists',
+    initialData?: unknown,
+    /** ytcfg 값을 덮어쓴다. LOGGED_IN 을 undefined 로 두면 '아직 모른다' 상황이 된다. */
+    configOverrides: Record<string, unknown> = {},
+  ) => {
     const pushedUrls: string[] = [];
     /*
      * 매번 새 객체를 돌려주면 스크립트가 "미디어가 갈렸다"고 보고 매 틱 다시
@@ -443,6 +448,7 @@ describe('BridgeScriptlet', () => {
             SESSION_INDEX: '0',
             VISITOR_DATA: 'CgtBQkNERUZH',
             LOGGED_IN: true,
+            ...configOverrides,
           }[key]),
       },
     });
@@ -925,6 +931,70 @@ describe('BridgeScriptlet', () => {
 
     const profiles = messagesOfType(posted, 'PROFILE');
     expect(profiles.every(message => message.payload.isLoggedIn === false)).toBe(true);
+  });
+
+  describe('세션 판정', () => {
+    /*
+     * 이 화면 깜빡임의 뿌리. PROFILE 은 확정 전에도 isLoggedIn:false 를 내보내므로
+     * 그것만 보면 "아직 모른다"와 "로그아웃"이 같아 보인다. SESSION 은 확정됐을
+     * 때만 나와야 한다.
+     */
+    it('확정 전에는 아무 판정도 내보내지 않는다', () => {
+      const {posted, tickers} = boot('/', undefined, {LOGGED_IN: undefined});
+      tickers.forEach(fn => fn());
+
+      expect(messagesOfType(posted, 'SESSION')).toHaveLength(0);
+
+      /*
+       * 그동안 PROFILE 은 isLoggedIn:false 를 내보내고 있다. 바로 이 값을
+       * 로그아웃으로 읽어서 화면이 깜빡였다 —— 그래서 둘을 나눠 두었다.
+       */
+      const profile = messagesOfType(posted, 'PROFILE').pop();
+      expect(profile).toBeDefined();
+      expect(profile!.payload.isLoggedIn).toBe(false);
+    });
+
+    it('유튜브가 로그아웃이라고 답하면 로그아웃으로 판정한다', async () => {
+      const {posted, respondWith} = boot('/');
+
+      await respondWith('https://www.youtube.com/youtubei/v1/browse', {
+        responseContext: {mainAppWebResponseContext: {loggedOut: true}},
+      });
+
+      expect(messagesOfType(posted, 'SESSION').pop()!.payload).toEqual({status: 'signedOut'});
+    });
+
+    it('유튜브가 로그인이라고 답하면 로그인으로 판정한다', async () => {
+      const {posted, respondWith} = boot('/');
+
+      await respondWith('https://www.youtube.com/youtubei/v1/browse', {
+        responseContext: {mainAppWebResponseContext: {loggedOut: false}},
+      });
+
+      expect(messagesOfType(posted, 'SESSION').pop()!.payload).toEqual({status: 'signedIn'});
+    });
+
+    /* ytcfg.LOGGED_IN 은 페이지가 스스로 적어 둔 값이라 그 자체로 결론이다. */
+    it('ytcfg 의 LOGGED_IN 이 boolean 이면 그것으로 판정한다', () => {
+      const {posted} = boot('/');
+
+      const verdicts = messagesOfType(posted, 'SESSION');
+      expect(verdicts).toHaveLength(1);
+      expect(verdicts[0].payload).toEqual({status: 'signedIn'});
+    });
+
+    it('같은 판정을 두 번 보내지 않는다', async () => {
+      const {posted, respondWith} = boot('/');
+
+      await respondWith('https://www.youtube.com/youtubei/v1/browse', {
+        responseContext: {mainAppWebResponseContext: {loggedOut: false}},
+      });
+      await respondWith('https://www.youtube.com/youtubei/v1/browse', {
+        responseContext: {mainAppWebResponseContext: {loggedOut: false}},
+      });
+
+      expect(messagesOfType(posted, 'SESSION')).toHaveLength(1);
+    });
   });
 
   // 보관함으로 "전체 로드"되어 들어온 경우 (SPA 라우팅 폴백 경로)

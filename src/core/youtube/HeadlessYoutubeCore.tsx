@@ -12,6 +12,7 @@ import type {
   Diagnostics,
   Playlist,
   PlaylistTracksPayload,
+  SessionVerdict,
   TrackState,
   UserProfile,
   YoutubeController,
@@ -38,6 +39,8 @@ export interface HeadlessYoutubeCoreProps {
   onAdBlocked(count: number): void;
   /** 이 기기에 로그인된 계정들. 목록을 요청했을 때만 온다. */
   onAccounts(accounts: AccountOption[]): void;
+  /** 세션 확인 결과. 확정됐을 때 한 번만 온다. */
+  onSession(verdict: SessionVerdict): void;
   onDiagnostics(diagnostics: Diagnostics): void;
   /** 현재 로드된 주소가 바뀔 때마다 호출된다. 로그인 완료 판정에 쓴다. */
   onNavigate(url: string): void;
@@ -61,6 +64,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
       onPlaylistTracks,
       onAdBlocked,
       onAccounts,
+      onSession,
       onDiagnostics,
       onNavigate,
       onReady,
@@ -191,6 +195,9 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
           case 'PLAYLIST_TRACKS':
             onPlaylistTracks(message.payload);
             break;
+          case 'SESSION':
+            onSession(message.payload);
+            break;
           case 'ACCOUNTS':
             onAccounts(message.payload);
             break;
@@ -219,6 +226,7 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
         onLibrary,
         onPlaylistTracks,
         onAccounts,
+        onSession,
         onAdBlocked,
         onDiagnostics,
         onReady,

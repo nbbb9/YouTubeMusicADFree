@@ -1131,7 +1131,23 @@ export class BridgeScriptlet implements IScriptlet {
    */
   var sessionLoggedIn = false;
 
+  /**
+   * 세션 판정. '' 은 "아직 모른다"이며 밖으로 내보내지 않는다.
+   *
+   * PROFILE 과 나누어 두는 이유: PROFILE 은 "지금 아는 한 이렇다"를 계속 갱신하는
+   * 값이라 판정 전에도 isLoggedIn:false 가 나간다. 그걸 로그아웃으로 읽으면 앱이
+   * 로그인 화면을 한 번 번쩍이고 곧 되돌린다. 판정은 확정됐을 때 딱 한 번만 말한다.
+   */
+  var sessionVerdict = '';
+
+  function decideSession(verdict) {
+    if (!onYouTube() || sessionVerdict === verdict) { return; }
+    sessionVerdict = verdict;
+    post('SESSION', {status: verdict});
+  }
+
   function markLoggedIn() {
+    decideSession('signedIn');
     if (sessionLoggedIn) { return; }
     sessionLoggedIn = true;
     lastProfileJson = '';   /* 즉시 다시 방송되도록 */
@@ -1143,7 +1159,27 @@ export class BridgeScriptlet implements IScriptlet {
   function readLoggedOutFlag(data) {
     var context = data && data.responseContext && data.responseContext.mainAppWebResponseContext;
     if (!context || typeof context.loggedOut !== 'boolean') { return; }
-    if (context.loggedOut === false) { markLoggedIn(); }
+    if (context.loggedOut === false) { markLoggedIn(); return; }
+    /* 유튜브가 직접 "로그아웃 상태"라고 답했다. 이보다 확실한 근거는 없다. */
+    decideSession('signedOut');
+  }
+
+  /**
+   * ytcfg 의 LOGGED_IN 을 판정 근거로 쓴다.
+   *
+   * 아직 채워지지 않았으면 undefined 라 아무 말도 하지 않는다 —— 그 상태를
+   * 로그아웃으로 읽는 것이 바로 깜빡임의 원인이다. boolean 일 때만 결론을 낸다.
+   */
+  function checkConfigVerdict() {
+    if (sessionVerdict || !onYouTube()) { return; }
+    var flag;
+    try {
+      flag = window.ytcfg && typeof window.ytcfg.get === 'function'
+        ? window.ytcfg.get('LOGGED_IN')
+        : undefined;
+    } catch (e) { return; }
+    if (typeof flag !== 'boolean') { return; }
+    decideSession(flag ? 'signedIn' : 'signedOut');
   }
 
   function hasAuthHeader(init) {
@@ -2236,9 +2272,13 @@ export class BridgeScriptlet implements IScriptlet {
     } catch (e) {}
   }
 
+  /* 문서가 뜨자마자 한 번. ytcfg 는 보통 이 시점에 이미 채워져 있다. */
+  checkConfigVerdict();
+
   window.setInterval(function () {
     try {
       checkInlineLoginSignals();
+      checkConfigVerdict();
       postDiag();
       bindMedia();
       observePlayback();
@@ -2358,6 +2398,12 @@ export class BridgeScriptlet implements IScriptlet {
     },
 
     resync: function () {
+      /*
+       * 앱이 다시 물어보면 이미 내린 판정을 그대로 다시 말해 준다.
+       * 단 유튜브 밖(구글 로그인 화면)에서는 침묵한다 —— 그 페이지의 상태를
+       * 유튜브 세션으로 오인시키면 안 된다.
+       */
+      if (sessionVerdict && onYouTube()) { post('SESSION', {status: sessionVerdict}); }
       lastProfileJson = '';
       accountNameRequested = false;
       emitTrack(true);

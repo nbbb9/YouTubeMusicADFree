@@ -2,6 +2,7 @@ import type {
   AccountOption,
   Playlist,
   PlaylistTrack,
+  SessionVerdict,
   TrackState,
   UserProfile,
 } from './models';
@@ -24,6 +25,7 @@ export type WebToNativeMessage =
   | {type: 'TRACK'; payload: TrackState}
   | {type: 'PROFILE'; payload: UserProfile}
   | {type: 'ACCOUNTS'; payload: AccountOption[]}
+  | {type: 'SESSION'; payload: SessionVerdict}
   | {type: 'LIBRARY'; payload: Playlist[]}
   | {type: 'PLAYLIST_TRACKS'; payload: PlaylistTracksPayload}
   | {type: 'ADBLOCK'; payload: {blocked: number}}
