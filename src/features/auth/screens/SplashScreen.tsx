@@ -1,11 +1,8 @@
 import React from 'react';
 import {Text, View} from 'react-native';
 
+import {PulseDisc} from '@/design';
 import {useTranslate} from '@/i18n';
-import {PulseRings} from '@/features/player/components/PulseRings';
-
-/** 가운데 원의 지름(pt). 대기 화면과 같은 크기라 전환이 이어져 보인다. */
-const DISC_SIZE = 132;
 
 /**
  * 세션을 확인하는 동안 보여 주는 화면.
@@ -21,13 +18,8 @@ export const SplashScreen = () => {
 
   return (
     <View className="flex-1 items-center justify-center px-10 bg-canvas">
-      <View className="items-center justify-center mb-10">
-        <PulseRings size={DISC_SIZE} />
-        <View
-          className="absolute rounded-full bg-surface items-center justify-center"
-          style={{width: DISC_SIZE, height: DISC_SIZE}}>
-          <Text className="text-brand text-5xl">♪</Text>
-        </View>
+      <View className="mb-10">
+        <PulseDisc />
       </View>
 
       <Text className="text-contentSubtle text-sm">{t('splash.checking')}</Text>

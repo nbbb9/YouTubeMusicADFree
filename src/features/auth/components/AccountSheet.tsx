@@ -1,7 +1,7 @@
 import React from 'react';
-import {Image, Modal, Pressable, ScrollView, Text, TouchableOpacity, View} from 'react-native';
+import {Modal, Pressable, ScrollView, Text, TouchableOpacity, View} from 'react-native';
 
-import {BlurBackdrop, PillButton} from '@/design';
+import {BlurBackdrop, FadeInImage, PillButton} from '@/design';
 import {useTranslate} from '@/i18n';
 import type {AccountOption, UserProfile} from '@/types';
 
@@ -66,11 +66,7 @@ export const AccountSheet = ({
         <View className="w-full max-w-sm rounded-3xl bg-surface border border-border px-6 pt-8 pb-6 items-center">
           <View className="w-20 h-20 rounded-full bg-surfaceRaised overflow-hidden mb-4">
             {profile.avatarUrl ? (
-              <Image
-                source={{uri: profile.avatarUrl}}
-                className="w-20 h-20"
-                accessibilityIgnoresInvertColors
-              />
+              <FadeInImage uri={profile.avatarUrl} className="w-20 h-20" />
             ) : null}
           </View>
 
@@ -177,13 +173,7 @@ const AccountRow = ({
       style={({pressed}) => (pressed ? {opacity: 0.6} : undefined)}
       className="flex-row items-center py-2.5">
       <View className="w-9 h-9 rounded-full bg-surfaceRaised overflow-hidden">
-        {account.photoUrl ? (
-          <Image
-            source={{uri: account.photoUrl}}
-            className="w-9 h-9"
-            accessibilityIgnoresInvertColors
-          />
-        ) : null}
+        {account.photoUrl ? <FadeInImage uri={account.photoUrl} className="w-9 h-9" /> : null}
       </View>
 
       <Text

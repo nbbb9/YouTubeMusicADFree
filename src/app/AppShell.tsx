@@ -25,6 +25,7 @@ import type {AppTab, Playlist, PlaylistTrack} from '@/types';
 
 import {AppHeader} from './components/AppHeader';
 import {TabBar} from './components/TabBar';
+import {useSheetStack} from './navigation/useSheetStack';
 
 /** 로그인 오버레이 헤더가 차지하는 높이. WebView 를 그만큼 아래로 민다. */
 const SIGN_IN_HEADER_HEIGHT = 56;
@@ -50,10 +51,7 @@ export const AppShell = () => {
   const [tab, setTab] = useState<AppTab>('PLAYER');
   /** 보관함 안에서 열어 본 재생목록. null 이면 목록 화면을 보여 준다. */
   const [openedPlaylist, setOpenedPlaylist] = useState<Playlist | null>(null);
-  const [isAccountOpen, setAccountOpen] = useState(false);
-  const [isQueueOpen, setQueueOpen] = useState(false);
-  const [isVisibilityOpen, setVisibilityOpen] = useState(false);
-  const [isSleepOpen, setSleepOpen] = useState(false);
+  const sheets = useSheetStack();
 
   /*
    * 잠자기 타이머. 세는 일과 음량 계산은 서비스가 하고, 여기서는 재생 조작만 빌려준다.
@@ -69,8 +67,8 @@ export const AppShell = () => {
   const handleSleepStart = useCallback(() => {
     actions.playPlaylist(sleep.settings.playlistId);
     sleep.start();
-    setSleepOpen(false);
-  }, [actions, sleep]);
+    sheets.sleep.close();
+  }, [actions, sleep, sheets]);
 
   /*
    * 어떤 목록을 감출지는 이 기기의 보기 방식이다. 세션이 받아 온 원본 목록은
@@ -80,9 +78,9 @@ export const AppShell = () => {
 
   /* 계정 전환은 팝업을 닫고 로그인 화면으로 넘긴다. 둘이 겹쳐 뜨면 안 된다. */
   const handleSwitchAccount = useCallback(() => {
-    setAccountOpen(false);
+    sheets.account.close();
     actions.openSignIn();
-  }, [actions]);
+  }, [actions, sheets.account]);
 
   /*
    * 로그아웃은 되돌릴 수 없다 —— 다시 들으려면 2단계 인증까지 포함한 구글 로그인을
@@ -96,12 +94,12 @@ export const AppShell = () => {
         text: t('account.signOut'),
         style: 'destructive',
         onPress: () => {
-          setAccountOpen(false);
+          sheets.account.close();
           actions.signOut();
         },
       },
     ]);
-  }, [actions, t]);
+  }, [actions, sheets.account, t]);
 
   const handleTabSelect = useCallback(
     (next: AppTab) => {
@@ -152,10 +150,10 @@ export const AppShell = () => {
    */
   const handleSelectQueueTrack = useCallback(
     (track: PlaylistTrack) => {
-      setQueueOpen(false);
+      sheets.queue.close();
       actions.playTrack(track.videoId, state.playlistTracks?.playlistId ?? '');
     },
-    [actions, state.playlistTracks],
+    [actions, sheets, state.playlistTracks],
   );
 
   /*
@@ -177,20 +175,7 @@ export const AppShell = () => {
    */
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (isSleepOpen) {
-        setSleepOpen(false);
-        return true;
-      }
-      if (isVisibilityOpen) {
-        setVisibilityOpen(false);
-        return true;
-      }
-      if (isQueueOpen) {
-        setQueueOpen(false);
-        return true;
-      }
-      if (isAccountOpen) {
-        setAccountOpen(false);
+      if (sheets.closeTopmost()) {
         return true;
       }
       if (state.isSignInVisible) {
@@ -209,16 +194,7 @@ export const AppShell = () => {
     });
 
     return () => subscription.remove();
-  }, [
-    state.isSignInVisible,
-    isAccountOpen,
-    isQueueOpen,
-    isVisibilityOpen,
-    isSleepOpen,
-    tab,
-    openedPlaylist,
-    actions,
-  ]);
+  }, [state.isSignInVisible, sheets, tab, openedPlaylist, actions]);
 
   const handlePlayAll = useCallback(() => {
     if (!openedPlaylist) {
@@ -258,7 +234,7 @@ export const AppShell = () => {
         onOpen={handleOpenPlaylist}
         onPlay={handlePlayPlaylist}
         onRefresh={actions.refreshLibrary}
-        onEditVisibility={() => setVisibilityOpen(true)}
+        onEditVisibility={sheets.visibility.open}
       />
     );
   };
@@ -304,11 +280,11 @@ export const AppShell = () => {
         profile={profile}
         adsBlocked={state.adsBlocked}
         onProfilePress={() => {
-          setAccountOpen(true);
+          sheets.account.open();
           actions.refreshAccounts();
         }}
         onSignInPress={actions.openSignIn}
-        onSleepPress={() => setSleepOpen(true)}
+        onSleepPress={sheets.sleep.open}
         isSleepTimerRunning={sleep.status.isRunning || sleep.status.isWaitingForPlayback}
       />
 
@@ -322,7 +298,7 @@ export const AppShell = () => {
               onNext={actions.next}
               onPrev={actions.prev}
               onSeek={actions.seek}
-              onSwipeUp={() => setQueueOpen(true)}
+              onSwipeUp={sheets.queue.open}
               onOpenLibrary={() => handleTabSelect('LIBRARY')}
             />
           ) : tab === 'SETTINGS' ? (
@@ -357,44 +333,44 @@ export const AppShell = () => {
       {engine}
 
       <PlaylistQueueSheet
-        visible={isQueueOpen}
+        visible={sheets.queue.isOpen}
         tracks={state.playlistTracks?.tracks ?? []}
         currentVideoId={state.track.videoId}
-        onClose={() => setQueueOpen(false)}
+        onClose={sheets.queue.close}
         onSelectTrack={handleSelectQueueTrack}
       />
 
       <PlaylistVisibilitySheet
-        visible={isVisibilityOpen}
+        visible={sheets.visibility.isOpen}
         playlists={state.playlists}
         hiddenIds={hidden.hiddenIds}
-        onClose={() => setVisibilityOpen(false)}
+        onClose={sheets.visibility.close}
         onConfirm={ids => {
           hidden.replace(ids);
-          setVisibilityOpen(false);
+          sheets.visibility.close();
         }}
       />
 
       <SleepTimerSheet
-        visible={isSleepOpen}
+        visible={sheets.sleep.isOpen}
         playlists={hidden.visible(state.playlists)}
         settings={sleep.settings}
         status={sleep.status}
-        onClose={() => setSleepOpen(false)}
+        onClose={sheets.sleep.close}
         onChange={sleep.update}
         onStart={handleSleepStart}
         onStop={sleep.stop}
       />
 
       <AccountSheet
-        visible={isAccountOpen}
+        visible={sheets.account.isOpen}
         profile={profile}
         adsBlocked={state.adsBlocked}
-        onClose={() => setAccountOpen(false)}
+        onClose={sheets.account.close}
         accounts={state.accounts}
         onSwitchAccount={handleSwitchAccount}
         onSelectAccount={account => {
-          setAccountOpen(false);
+          sheets.account.close();
           actions.switchAccount(account);
         }}
         onSignOut={handleSignOut}

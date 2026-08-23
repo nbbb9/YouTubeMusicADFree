@@ -25,11 +25,7 @@ const pickForm = (template: string, params?: MessageParams): string => {
  * 어느 말인지, 그 말을 누가 골랐는지는 모른다 —— 사전과 열쇠만 안다.
  * 덕분에 화면 없이도 그대로 시험할 수 있다.
  */
-export function translate(
-  messages: Messages,
-  key: MessageKey,
-  params?: MessageParams,
-): string {
+export function translate(messages: Messages, key: MessageKey, params?: MessageParams): string {
   const template = pickForm(messages[key], params);
   if (!params) {
     return template;

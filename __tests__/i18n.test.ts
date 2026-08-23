@@ -36,9 +36,7 @@ describe('사전', () => {
 describe('translate', () => {
   it('자리에 값을 채운다', () => {
     expect(translate(ko, 'playlist.trackCount', {count: 12})).toBe('12곡');
-    expect(translate(ko, 'visibility.summary', {total: 9, hidden: 2})).toBe(
-      '전체 9개 · 숨김 2개',
-    );
+    expect(translate(ko, 'visibility.summary', {total: 9, hidden: 2})).toBe('전체 9개 · 숨김 2개');
   });
 
   it('영어는 수에 따라 형을 고른다', () => {

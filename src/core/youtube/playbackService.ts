@@ -17,8 +17,9 @@ interface PlaybackServiceModule {
 /** 알림·잠금화면·이어폰 버튼이 보내오는 명령. */
 export type PlaybackCommand = 'toggle' | 'next' | 'prev';
 
-const nativeModule: PlaybackServiceModule | undefined =
-  NativeModules.PlaybackService as PlaybackServiceModule | undefined;
+const nativeModule: PlaybackServiceModule | undefined = NativeModules.PlaybackService as
+  | PlaybackServiceModule
+  | undefined;
 
 const EVENT_NAME = 'PlaybackServiceCommand';
 

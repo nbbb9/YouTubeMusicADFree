@@ -8,7 +8,7 @@ import {NativeModules} from 'react-native';
  * 유튜브 쪽에는 아무것도 보내지 않는다 —— 이 설정은 이 기기의 보기 방식일 뿐,
  * 계정의 데이터가 아니다.
  *
- * AsyncStorage 대신 네이티브 설정을 쓰는 이유는 themeStorage.ts 와 같다.
+ * AsyncStorage 대신 네이티브 설정을 쓰는 이유는 appearanceStorage.ts 와 같다.
  * getConstants 로 내려오므로 첫 렌더 전에 동기적으로 읽을 수 있어, 목록이
  * 한 번 다 보였다가 뒤늦게 걷히는 깜빡임이 없다.
  */

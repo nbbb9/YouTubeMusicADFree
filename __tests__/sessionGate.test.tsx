@@ -19,18 +19,15 @@ const Probe = ({
 
 const storeWith = (names: string[] | null, available = true): SessionStore => ({
   isAvailable: () => available,
-  readSessionCookieNames: () => (names ? Promise.resolve(names) : Promise.reject(new Error('실패'))),
+  readSessionCookieNames: () =>
+    names ? Promise.resolve(names) : Promise.reject(new Error('실패')),
   clearSession: () => Promise.resolve(),
 });
 
 const statusOf = (tree: ReactTestRenderer.ReactTestRenderer): SessionStatus =>
   tree.root.findByType(Text).props.children as SessionStatus;
 
-const render = async (
-  verdict: SessionVerdict | null,
-  store: SessionStore,
-  timeoutMs = 10_000,
-) => {
+const render = async (verdict: SessionVerdict | null, store: SessionStore, timeoutMs = 10_000) => {
   let tree!: ReactTestRenderer.ReactTestRenderer;
   await ReactTestRenderer.act(() => {
     tree = ReactTestRenderer.create(

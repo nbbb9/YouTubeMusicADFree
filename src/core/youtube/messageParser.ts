@@ -72,9 +72,7 @@ export function parseWebMessage(raw: string): WebToNativeMessage | null {
       return Array.isArray(payload) ? {type: 'ACCOUNTS', payload: toAccounts(payload)} : null;
 
     case 'LIBRARY':
-      return Array.isArray(payload)
-        ? {type: 'LIBRARY', payload: toPlaylists(payload)}
-        : null;
+      return Array.isArray(payload) ? {type: 'LIBRARY', payload: toPlaylists(payload)} : null;
 
     case 'PLAYLIST_TRACKS':
       return isRecord(payload)
@@ -143,7 +141,12 @@ function toPlaylists(items: unknown[]): Playlist[] {
     const id = asString(item.id);
     const title = asString(item.title);
     if (id && title) {
-      acc.push({id, title, subtitle: asString(item.subtitle), thumbnailUrl: asString(item.thumbnailUrl)});
+      acc.push({
+        id,
+        title,
+        subtitle: asString(item.subtitle),
+        thumbnailUrl: asString(item.thumbnailUrl),
+      });
     }
     return acc;
   }, []);

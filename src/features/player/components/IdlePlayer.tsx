@@ -1,18 +1,13 @@
 import React from 'react';
 import {Text, View} from 'react-native';
 
-import {PillButton} from '@/design';
+import {PillButton, PulseDisc} from '@/design';
 import {useTranslate} from '@/i18n';
-
-import {PulseRings} from './PulseRings';
 
 interface IdlePlayerProps {
   /** 여기서 곧바로 보관함으로 보낸다. 막다른 화면이 되지 않게. */
   onOpenLibrary(): void;
 }
-
-/** 가운데 원의 지름(pt). 고리는 이보다 커진다. */
-const DISC_SIZE = 132;
 
 /**
  * 아직 아무것도 틀지 않았을 때의 재생 화면.
@@ -25,15 +20,8 @@ export const IdlePlayer = ({onOpenLibrary}: IdlePlayerProps) => {
 
   return (
     <View className="flex-1 items-center justify-center px-10">
-      <View className="items-center justify-center mb-10">
-        <PulseRings size={DISC_SIZE} />
-
-        {/* 고리 한가운데. 음표 하나로 무엇을 위한 화면인지 말한다. */}
-        <View
-          className="absolute rounded-full bg-surface items-center justify-center"
-          style={{width: DISC_SIZE, height: DISC_SIZE}}>
-          <Text className="text-brand text-5xl">♪</Text>
-        </View>
+      <View className="mb-10">
+        <PulseDisc />
       </View>
 
       <Text className="text-content text-xl font-bold tracking-tight text-center">

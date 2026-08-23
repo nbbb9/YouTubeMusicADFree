@@ -5,7 +5,6 @@ import {
   EMPTY_TRACK,
   LIBRARY_TIMEOUT_MS,
   PLAYBACK_NUDGE_MS,
-  PLAYBACK_START_GRACE_MS,
   YT_ORIGIN,
 } from '@/config';
 import type {
@@ -32,6 +31,7 @@ import {
   updatePlaybackNotification,
 } from './playbackService';
 import {resumeWebViews} from './nativeWebView';
+import {useStartGrace} from './useStartGrace';
 
 /** 화면이 읽기만 하는 세션 상태. */
 export interface YoutubeSessionState {
@@ -102,7 +102,6 @@ export interface YoutubeSession {
 export function useYoutubeSession(): YoutubeSession {
   const controllerRef = useRef<YoutubeController | null>(null);
   const libraryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const startGraceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /* 웹뷰 콜백은 렌더 사이클 밖에서 오므로 최신 값을 ref 로 따로 들고 있는다. */
   const signInVisibleRef = useRef(false);
@@ -158,30 +157,7 @@ export function useYoutubeSession(): YoutubeSession {
   const [playlistTracks, setPlaylistTracks] = useState<PlaylistTracksPayload | null>(null);
   const [isPlaylistLoading, setPlaylistLoading] = useState(false);
 
-  /*
-   * 재생을 누른 직후의 공백을 메우는 화면 쪽 표시.
-   *
-   * 실제 준비 상태는 웹뷰(track.isLoading)가 알지만 그건 1초 감시 틱을 타고
-   * 오므로, 누른 순간부터 그때까지 화면이 조용해진다. 스스로 시한이 있어
-   * 웹뷰가 침묵해도 표시가 남지 않는다.
-   */
-  const [isStarting, setStarting] = useState(false);
-
-  const endStartGrace = useCallback(() => {
-    setStarting(false);
-    if (startGraceTimer.current) {
-      clearTimeout(startGraceTimer.current);
-      startGraceTimer.current = null;
-    }
-  }, []);
-
-  const beginStartGrace = useCallback(() => {
-    setStarting(true);
-    if (startGraceTimer.current) {
-      clearTimeout(startGraceTimer.current);
-    }
-    startGraceTimer.current = setTimeout(() => setStarting(false), PLAYBACK_START_GRACE_MS);
-  }, []);
+  const {isStarting, begin: beginStartGrace, end: endStartGrace} = useStartGrace();
 
   /*
    * 소리가 실제로 나기 시작하면 그때 표시를 걷는다.
@@ -203,15 +179,6 @@ export function useYoutubeSession(): YoutubeSession {
       endStartGrace();
     }
   }, [track, endStartGrace]);
-
-  useEffect(
-    () => () => {
-      if (startGraceTimer.current) {
-        clearTimeout(startGraceTimer.current);
-      }
-    },
-    [],
-  );
 
   /*
    * "사용자가 재생을 원하는가"는 앱이 들고 있어야 한다. 웹뷰가 보고하는 isPlaying 은
