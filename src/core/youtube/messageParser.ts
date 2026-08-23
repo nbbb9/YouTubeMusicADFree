@@ -1,4 +1,4 @@
-import type {Playlist, PlaylistTrack, WebToNativeMessage} from '@/types';
+import type {AccountOption, Playlist, PlaylistTrack, WebToNativeMessage} from '@/types';
 import {asBoolean, asNumber, asString, isRecord} from '@/utils';
 
 /**
@@ -53,6 +53,9 @@ export function parseWebMessage(raw: string): WebToNativeMessage | null {
             },
           }
         : null;
+
+    case 'ACCOUNTS':
+      return Array.isArray(payload) ? {type: 'ACCOUNTS', payload: toAccounts(payload)} : null;
 
     case 'LIBRARY':
       return Array.isArray(payload)
@@ -127,6 +130,28 @@ function toPlaylists(items: unknown[]): Playlist[] {
     const title = asString(item.title);
     if (id && title) {
       acc.push({id, title, subtitle: asString(item.subtitle), thumbnailUrl: asString(item.thumbnailUrl)});
+    }
+    return acc;
+  }, []);
+}
+
+/**
+ * 계정 목록.
+ *
+ * signinUrl 이 없는 항목은 버린다 —— 눌러도 전환할 방법이 없는 줄을 보여 주면
+ * 고장으로 읽힌다. 이름 없는 항목도 마찬가지다.
+ */
+function toAccounts(items: unknown[]): AccountOption[] {
+  return items.filter(isRecord).reduce<AccountOption[]>((acc, item) => {
+    const name = asString(item.name);
+    const signinUrl = asString(item.signinUrl);
+    if (name && signinUrl) {
+      acc.push({
+        name,
+        signinUrl,
+        photoUrl: asString(item.photoUrl),
+        isSelected: asBoolean(item.isSelected),
+      });
     }
     return acc;
   }, []);

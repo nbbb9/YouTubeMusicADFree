@@ -13,6 +13,7 @@ class AppNativePackage : ReactPackage {
     ): List<NativeModule> = listOf(
         PlaybackServiceModule(reactContext),
         AppPreferencesModule(reactContext),
+        SessionCookieModule(reactContext),
     )
 
     override fun createViewManagers(

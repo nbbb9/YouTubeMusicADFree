@@ -9,6 +9,7 @@ import {
   YT_ORIGIN,
 } from '@/config';
 import type {
+  AccountOption,
   Diagnostics,
   Playlist,
   PlaylistTracksPayload,
@@ -18,6 +19,7 @@ import type {
 } from '@/types';
 
 import type {HeadlessYoutubeCoreProps} from './HeadlessYoutubeCore';
+import {sessionStore} from './sessionStore';
 import {AdStrategyPolicy} from './adPolicy';
 import {PlaybackStartupProfiler, formatStartupProfile} from './playbackTelemetry';
 import {AD_BLOCK_FIRST_PLAY_STRATEGY, AD_BLOCK_MANIFEST_STRATEGY} from '@/config';
@@ -34,6 +36,8 @@ import {resumeWebViews} from './nativeWebView';
 export interface YoutubeSessionState {
   track: TrackState;
   profile: UserProfile;
+  /** 이 기기에 로그인된 계정들. 요청하기 전에는 빈 배열. */
+  accounts: AccountOption[];
   playlists: Playlist[];
   isLibraryLoading: boolean;
   isSignInVisible: boolean;
@@ -64,6 +68,12 @@ export interface YoutubeSessionActions {
   refreshLibrary(): void;
   openSignIn(): void;
   closeSignIn(): void;
+  /** 로그아웃 —— 세션 쿠키를 지우고 웹뷰를 처음 상태로 되돌린다. */
+  signOut(): void;
+  /** 계정 목록을 다시 읽는다(계정 팝업을 열 때). */
+  refreshAccounts(): void;
+  /** 다른 계정으로 바꾼다. 이미 활성인 계정이면 아무 일도 하지 않는다. */
+  switchAccount(account: AccountOption): void;
 }
 
 export interface YoutubeSession {
@@ -129,6 +139,8 @@ export function useYoutubeSession(): YoutubeSession {
     profilerRef.current.start(expectedVideoId, trackRef.current.videoId);
   }, []);
   const [profile, setProfile] = useState<UserProfile>(EMPTY_PROFILE);
+  /** 이 기기에 로그인된 계정들. 계정 팝업을 열 때만 채운다. */
+  const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [isLibraryLoading, setLibraryLoading] = useState(false);
   const [isSignInVisible, setSignInVisible] = useState(false);
@@ -217,6 +229,10 @@ export function useYoutubeSession(): YoutubeSession {
     },
     [clearLibraryTimer],
   );
+
+  const handleAccounts = useCallback((next: AccountOption[]) => {
+    setAccounts(next);
+  }, []);
 
   const handleProfile = useCallback((next: UserProfile) => {
     setProfile(next);
@@ -357,6 +373,38 @@ export function useYoutubeSession(): YoutubeSession {
   }, []);
 
   /*
+   * 로그아웃.
+   *
+   * 쿠키를 지우는 일은 저장소가, 페이지를 다시 세우는 일은 엔진이 맡는다.
+   * 여기서는 순서만 정한다 —— 쿠키가 지워지기 전에 새로고침하면 그 요청이
+   * 아직 살아 있는 세션으로 나가 로그인 상태가 그대로 되돌아온다.
+   */
+  const refreshAccounts = useCallback(() => {
+    controllerRef.current?.requestAccounts();
+  }, []);
+
+  /*
+   * 이미 활성인 계정을 다시 고르면 아무 일도 하지 않는다. 서버 왕복을 한 번
+   * 돌고 제자리로 오는 동안 재생이 끊기는데, 얻는 것이 없다.
+   */
+  const switchAccount = useCallback((account: AccountOption) => {
+    if (account.isSelected) {
+      return;
+    }
+    setAccounts([]);
+    controllerRef.current?.switchAccount(account.signinUrl);
+  }, []);
+
+  const signOut = useCallback(async () => {
+    await sessionStore.clearSession();
+    setProfile(EMPTY_PROFILE);
+    setAccounts([]);
+    setPlaylists([]);
+    setPlaylistTracks(null);
+    controllerRef.current?.reload();
+  }, []);
+
+  /*
    * 페이지 이동은 반드시 렌더가 커밋된 "다음"에 해야 한다.
    * 로그인 여부에 따라 WebView 의 User-Agent 가 달라지는데, prop 이 적용되기 전에
    * 이동해 버리면 이전 UA 로 요청이 나가 구글에 차단당한다.
@@ -446,8 +494,25 @@ export function useYoutubeSession(): YoutubeSession {
       refreshLibrary,
       openSignIn,
       closeSignIn,
+      /* 화면은 끝날 때를 기다리지 않는다. 실패해도 앱이 멈추면 안 된다. */
+      signOut: () => {
+        signOut().catch(() => {});
+      },
+      refreshAccounts,
+      switchAccount,
     }),
-    [beginStartGrace, endStartGrace, beginStartupProfile, openPlaylist, refreshLibrary, openSignIn, closeSignIn],
+    [
+      beginStartGrace,
+      endStartGrace,
+      beginStartupProfile,
+      openPlaylist,
+      refreshLibrary,
+      openSignIn,
+      closeSignIn,
+      signOut,
+      refreshAccounts,
+      switchAccount,
+    ],
   );
 
   actionsRef.current = actions;
@@ -463,11 +528,13 @@ export function useYoutubeSession(): YoutubeSession {
       diagnostics,
       playlistTracks,
       isPlaylistLoading,
+      accounts,
     }),
     [
       track,
       isStarting,
       profile,
+      accounts,
       playlists,
       isLibraryLoading,
       isSignInVisible,
@@ -484,6 +551,7 @@ export function useYoutubeSession(): YoutubeSession {
       visible: isSignInVisible,
       onTrack: setTrack,
       onProfile: handleProfile,
+      onAccounts: handleAccounts,
       onLibrary: handleLibrary,
       onPlaylistTracks: handlePlaylistTracks,
       onAdBlocked: setAdsBlocked,
@@ -495,6 +563,7 @@ export function useYoutubeSession(): YoutubeSession {
     [
       isSignInVisible,
       handleProfile,
+      handleAccounts,
       handleLibrary,
       handlePlaylistTracks,
       handleNavigate,

@@ -967,6 +967,88 @@ export class BridgeScriptlet implements IScriptlet {
       });
   }
 
+  /* ================================================================== *
+   * 계정 목록 / 계정 전환
+   * ================================================================== */
+
+  /**
+   * accounts_list 응답에서 계정만 뽑는다.
+   *
+   * 실기기 응답에서 확인한 모양(경로는 바뀔 수 있어 깊이 탐색으로 찾는다):
+   *   multiPageMenuRenderer.sections[].accountSectionListRenderer
+   *     .contents[].accountItemSectionRenderer.contents[].accountItem
+   *       { accountName, accountPhoto, isSelected, hasChannel, serviceEndpoint }
+   *
+   * serviceEndpoint 안의 accountSigninToken.signinUrl 이 전환의 열쇠다.
+   * 유튜브 자신의 계정 전환기(feature=masthead_switcher)가 쓰는 바로 그 주소라,
+   * 그리로 이동하면 서버가 활성 계정을 바꿔 주고 next 로 되돌려 준다.
+   */
+  function signinUrlOf(item) {
+    var endpoint = item.serviceEndpoint &&
+      item.serviceEndpoint.selectActiveIdentityEndpoint;
+    var tokens = (endpoint && endpoint.supportedTokens) || [];
+    for (var i = 0; i < tokens.length; i++) {
+      var token = tokens[i] && tokens[i].accountSigninToken;
+      if (token && token.signinUrl) { return String(token.signinUrl); }
+    }
+    return '';
+  }
+
+  function collectAccounts(node, depth, out, seen) {
+    if (!node || typeof node !== 'object' || depth > 14) { return out; }
+
+    if (node.accountName && node.serviceEndpoint) {
+      var name = deepFindAccountName(node.accountName, 0) ||
+        (node.accountName.simpleText || '');
+      var signinUrl = signinUrlOf(node);
+      /* 전환할 방법이 없는 항목은 목록에 올리지 않는다. 눌러도 아무 일이 없다. */
+      if (name && signinUrl && !seen[signinUrl]) {
+        seen[signinUrl] = true;
+        out.push({
+          name: name,
+          photoUrl: upscale(deepFindThumbnail(node.accountPhoto, 0) || ''),
+          isSelected: !!node.isSelected,
+          signinUrl: signinUrl
+        });
+      }
+      return out;
+    }
+
+    var keys = Object.keys(node);
+    for (var i = 0; i < keys.length; i++) {
+      collectAccounts(node[keys[i]], depth + 1, out, seen);
+    }
+    return out;
+  }
+
+  function requestAccounts() {
+    innertubeRequest('account/accounts_list', {})
+      .then(function (data) {
+        post('ACCOUNTS', collectAccounts(data, 0, [], {}));
+      })
+      .catch(function () {
+        /* 실패하면 조용히 빈 목록. 계정 전환은 구글 화면으로도 갈 수 있다. */
+        post('ACCOUNTS', []);
+      });
+  }
+
+  /**
+   * 계정 전환.
+   *
+   * 쿠키를 건드리지 않는다. 멀티로그인의 활성 계정 선택은 서버가 중재하므로
+   * 손으로 쿠키를 바꿔 끼우는 방식은 되다 말다 한다. 유튜브가 스스로 쓰는
+   * 경로로 이동시키면 서버가 세션을 갈아 주고 돌아온다.
+   *
+   * 이동 뒤에는 문서가 새로 뜨고 브릿지도 다시 살아나므로, 앱은 READY 를 받아
+   * 평소대로 상태를 다시 맞추면 된다.
+   */
+  function switchAccount(signinUrl) {
+    if (!signinUrl) { return; }
+    window.location.href = signinUrl.indexOf('http') === 0
+      ? signinUrl
+      : window.location.origin + signinUrl;
+  }
+
   /* 직접 호출이 불가능할 때의 폴백: 보관함 페이지로 이동해 응답/인라인 데이터를 읽는다. */
   function openLibraryByNavigation() {
     if (isLibraryPath()) {
@@ -2192,6 +2274,8 @@ export class BridgeScriptlet implements IScriptlet {
 
   window.__YTM = {
     play: play,
+    requestAccounts: requestAccounts,
+    switchAccount: switchAccount,
     pause: pause,
     toggle: toggle,
     next: next,

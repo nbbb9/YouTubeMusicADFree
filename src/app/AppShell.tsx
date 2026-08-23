@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {BackHandler, StyleSheet, View} from 'react-native';
+import {Alert, BackHandler, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {HeadlessYoutubeCore, useYoutubeSession} from '@/core/youtube';
@@ -16,6 +16,7 @@ import {SleepTimerSheet} from '@/features/player/components/SleepTimerSheet';
 import {useSleepTimer} from '@/features/player/useSleepTimer';
 import {PlayerScreen} from '@/features/player/screens/PlayerScreen';
 import {SettingsScreen} from '@/features/settings/screens/SettingsScreen';
+import {useTranslate} from '@/i18n';
 import type {AppTab, Playlist, PlaylistTrack} from '@/types';
 
 import {AppHeader} from './components/AppHeader';
@@ -34,6 +35,7 @@ const SIGN_IN_HEADER_HEIGHT = 56;
  * 그 안의 상세 화면 하나뿐이라 지역 상태로 충분하다.
  */
 export const AppShell = () => {
+  const t = useTranslate();
   const insets = useSafeAreaInsets();
   const {state, actions, coreProps} = useYoutubeSession();
 
@@ -73,6 +75,25 @@ export const AppShell = () => {
     setAccountOpen(false);
     actions.openSignIn();
   }, [actions]);
+
+  /*
+   * 로그아웃은 되돌릴 수 없다 —— 다시 들으려면 2단계 인증까지 포함한 구글 로그인을
+   * 처음부터 해야 한다. 잘못 눌러서 그렇게 되는 일이 없도록 여기서 한 번 묻는다.
+   * 시트는 이 사정을 모른 채 "눌렸다"만 알려 준다.
+   */
+  const handleSignOut = useCallback(() => {
+    Alert.alert(t('account.signOutTitle'), t('account.signOutBody'), [
+      {text: t('common.cancel'), style: 'cancel'},
+      {
+        text: t('account.signOut'),
+        style: 'destructive',
+        onPress: () => {
+          setAccountOpen(false);
+          actions.signOut();
+        },
+      },
+    ]);
+  }, [actions, t]);
 
   const handleTabSelect = useCallback(
     (next: AppTab) => {
@@ -239,7 +260,10 @@ export const AppShell = () => {
       <AppHeader
         profile={state.profile}
         adsBlocked={state.adsBlocked}
-        onProfilePress={() => setAccountOpen(true)}
+        onProfilePress={() => {
+          setAccountOpen(true);
+          actions.refreshAccounts();
+        }}
         onSignInPress={actions.openSignIn}
         onSleepPress={() => setSleepOpen(true)}
         isSleepTimerRunning={sleep.status.isRunning || sleep.status.isWaitingForPlayback}
@@ -332,7 +356,13 @@ export const AppShell = () => {
         profile={state.profile}
         adsBlocked={state.adsBlocked}
         onClose={() => setAccountOpen(false)}
+        accounts={state.accounts}
         onSwitchAccount={handleSwitchAccount}
+        onSelectAccount={account => {
+          setAccountOpen(false);
+          actions.switchAccount(account);
+        }}
+        onSignOut={handleSignOut}
       />
     </View>
   );

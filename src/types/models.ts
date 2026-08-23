@@ -52,3 +52,19 @@ export interface PlaylistTrack {
   duration: string;
   thumbnailUrl: string;
 }
+
+/**
+ * 이 기기에 로그인돼 있는 계정 하나.
+ *
+ * signinUrl 은 유튜브가 스스로 계정을 바꿀 때 쓰는 주소다. 앱이 만들어 낼 수 있는
+ * 값이 아니라 응답에서 받은 것을 그대로 들고 다닌다 —— 토큰이 박혀 있어서
+ * 손으로 조립하면 서버가 받아 주지 않는다.
+ */
+export interface AccountOption {
+  name: string;
+  photoUrl: string;
+  /** 지금 활성 계정인가. */
+  isSelected: boolean;
+  /** 이 계정으로 바꾸기 위해 이동할 주소(유튜브가 내려준 값). */
+  signinUrl: string;
+}

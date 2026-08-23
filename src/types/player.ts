@@ -28,6 +28,10 @@ export interface YoutubeController {
   goHome(): void;
   openSignIn(): void;
   reload(): void;
+  /** 이 기기에 로그인된 계정 목록을 요청한다. 결과는 ACCOUNTS 메시지로 온다. */
+  requestAccounts(): void;
+  /** 유튜브가 내려준 주소로 이동해 활성 계정을 바꾼다. */
+  switchAccount(signinUrl: string): void;
   resync(): void;
 }
 

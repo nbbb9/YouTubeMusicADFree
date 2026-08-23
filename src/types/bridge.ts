@@ -1,4 +1,10 @@
-import type {Playlist, PlaylistTrack, TrackState, UserProfile} from './models';
+import type {
+  AccountOption,
+  Playlist,
+  PlaylistTrack,
+  TrackState,
+  UserProfile,
+} from './models';
 
 /** 재생목록 상세 조회 결과. error 가 비어 있지 않으면 실패다. */
 export interface PlaylistTracksPayload {
@@ -17,6 +23,7 @@ export type WebToNativeMessage =
   | {type: 'READY'}
   | {type: 'TRACK'; payload: TrackState}
   | {type: 'PROFILE'; payload: UserProfile}
+  | {type: 'ACCOUNTS'; payload: AccountOption[]}
   | {type: 'LIBRARY'; payload: Playlist[]}
   | {type: 'PLAYLIST_TRACKS'; payload: PlaylistTracksPayload}
   | {type: 'ADBLOCK'; payload: {blocked: number}}
