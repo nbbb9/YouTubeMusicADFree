@@ -18,8 +18,9 @@ interface NativeWebViewModule {
   evaluateInWebViews(script: string): void;
 }
 
-const nativeModule: NativeWebViewModule | undefined =
-  NativeModules.PlaybackService as NativeWebViewModule | undefined;
+const nativeModule: NativeWebViewModule | undefined = NativeModules.PlaybackService as
+  | NativeWebViewModule
+  | undefined;
 
 /**
  * 백그라운드로 밀린 WebView 를 깨운다.

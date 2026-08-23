@@ -438,17 +438,50 @@ export class AdBlockScriptlet implements IScriptlet {
    * 4. 코스메틱 필터 : 프로모션/업셀 배너 숨김 (DOM 을 매 틱 뒤지지 않는다)
    * ------------------------------------------------------------------ */
 
+  /*
+   * 셀렉터는 실기기 DOM 에서 뜬 광고의 조상 사슬을 그대로 떠서 정했다.
+   * 계정 전환 중 유튜브 홈에 뜬 피드 광고를 추적한 결과:
+   *
+   *   ytd-rich-item-renderer > ytd-ad-slot-renderer > ytd-in-feed-ad-layout-renderer
+   *     > … feed-ad-metadata-view-model … ad-badge-view-model > badge-shape
+   *
+   * 예전 목록에 있던 ytmusic-* 셋은 지웠다. music.youtube.com 의 엘리먼트인데
+   * 이 앱은 순수 youtube.com 만 쓴다(config/urls.ts) —— 영영 매치되지 않는
+   * 죽은 규칙이었다. YTM 을 쓰던 시절의 잔재다.
+   */
   var HIDDEN = [
-    'ytmusic-mealbar-promo-renderer',
-    'ytmusic-statement-banner-renderer',
-    'ytmusic-popup-container tp-yt-paper-dialog',
+    /* 플레이어 내부. 재생 중 광고 층. */
     '.ytp-ad-module',
     '.ytp-ad-overlay-container',
     '.ytp-ad-player-overlay',
     '.ytp-ad-player-overlay-layout',
     '#player-ads',
-    '#masthead-ad'
+    '#masthead-ad',
+
+    /* 피드 광고. 위 사슬에서 확인한 이름들. */
+    'ytd-ad-slot-renderer',
+    'ytd-in-feed-ad-layout-renderer',
+
+    /*
+     * 아직 화면에서 직접 보지는 못한 같은 계열(프리미엄 업셀 배너 등).
+     * 매치되지 않아도 비용이 없고, 도메인은 맞다. 실제로 관측하면 위로 옮긴다.
+     */
+    'ytd-banner-promo-renderer',
+    'ytd-statement-banner-renderer',
+    'ytd-mealbar-promo-renderer'
   ].join(',') + '{display:none !important;}';
+
+  /*
+   * :has() 는 반드시 별도 규칙이어야 한다.
+   *
+   * CSS 는 콤마로 이어진 셀렉터 중 **하나만 문법 오류여도 규칙 전체를 버린다**.
+   * :has() 를 모르는 엔진에 걸리면 위 목록까지 통째로 날아간다.
+   *
+   * 하는 일: 광고를 감싼 격자 칸을 함께 지운다. 안쪽만 숨기면 빈 칸이 남는다.
+   * ytd-rich-item-renderer 자체는 평범한 영상도 쓰는 그릇이라 통째로 숨기면 안 된다.
+   */
+  var HIDDEN_CONTAINER =
+    'ytd-rich-item-renderer:has(ytd-ad-slot-renderer){display:none !important;}';
 
   (function injectStyle() {
     var root = document.head || document.documentElement;
@@ -456,7 +489,7 @@ export class AdBlockScriptlet implements IScriptlet {
     if (document.getElementById('__ytm_adblock_css__')) { return; }
     var style = document.createElement('style');
     style.id = '__ytm_adblock_css__';
-    style.textContent = HIDDEN;
+    style.textContent = HIDDEN + ' ' + HIDDEN_CONTAINER;
     root.appendChild(style);
   })();
 })();

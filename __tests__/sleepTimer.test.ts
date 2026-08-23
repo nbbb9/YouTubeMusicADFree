@@ -1,8 +1,4 @@
-import {
-  MIN_FADE_MINUTES,
-  SleepTimerService,
-  canFadeOut,
-} from '@/features/player/SleepTimerService';
+import {MIN_FADE_MINUTES, SleepTimerService, canFadeOut} from '@/features/player/SleepTimerService';
 import type {SleepTimerSnapshot} from '@/features/player/SleepTimerService';
 
 const MINUTE = 60_000;

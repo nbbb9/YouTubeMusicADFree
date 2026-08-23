@@ -2,7 +2,12 @@
 
 구글 계정으로 로그인해 **유튜브 재생목록을 광고 없이 소리만** 재생하는 안드로이드 앱.
 
-화면 밖 WebView 로 youtube.com 을 구동하고, 광고는 응답 단계에서 제거한다.
+화면 밖 WebView 로 youtube.com 을 구동하고, 광고는 응답과 DOM 양쪽에서 제거한다.
+
+- 화면을 꺼도, 홈으로 나가도 계속 재생 —— 잠금화면 컨트롤과 앨범 이미지까지
+- 미니 플레이어 · 재생목록 시트 · 가로 모드 분할 화면
+- 잠자기 모드(서서히 소리 줄이기) · 보관함 표시 목록 관리
+- 색 테마 2종 · 라이트/다크 · 한국어/English/日本語
 
 > YouTube Music 이 아니라 **순수 유튜브**를 쓴다.
 > YTM 은 무료 계정의 웹 재생을 Premium 뒤에 가둬 둔다 —— 실기기에서 `/musicpremium`
@@ -24,80 +29,71 @@
 
 ### 2. 광고 차단 — Brave / uBlock Origin 방식 이식
 
-`src/core/youtube/scriptlets/AdBlockScriptlet.ts`
+`src/core/youtube/scriptlets/AdBlockScriptlet.ts`, `src/core/youtube/adPolicy.ts`
 
-**광고 편성(manifest)에는 손대지 않는다.** 광고는 정상적으로 편성되고, 뜨는 즉시
-DOM 단계에서 소리를 끊고 건너뛴다. 차단 건수도 그쪽에서 센다.
+세 겹이다.
 
-> **편성을 건드리지 않는 이유 — 곡마다 로딩 속도가 달랐던 원인.**
-> 광고 필드를 지우거나 비우면 플레이어가 재생 전 버퍼 구간에서 멈춰 선다.
-> 곡마다 광고 편성이 다르니 멈추는 시간도 달라진다.
->
-> 같은 5곡, 같은 세션에서 잰 버퍼 구간(미디어가 붙은 뒤 소리가 날 때까지):
->
-> | 방식 | 측정값(ms) |
-> |---|---|
-> | `empty` (빈 값으로 해소) | 4400 / 21175 / 0 / 4349 / 177 |
-> | `off` (건드리지 않음) | **125 / 189 / 224 / 274 / 195** |
->
-> `delete`(uBO 원본)는 더 나빴다 —— 콜드 스타트 평균 10.0초, `off` 는 2.9초.
->
-> 대신 `off` 에서는 광고가 실제로 편성되므로 DOM 쪽 차단이 빨라야 한다.
-> `MutationObserver` 로 광고가 뜨는 즉시(감시 틱 1초가 아니라 100ms 안에) 반응하고,
-> 건너뛰기 **전에 음소거부터** 건다. 광고가 사라지면 되돌린다 ——
-> 사용자가 직접 꺼 둔 소리는 건드리지 않는다.
->
-> 방식은 `AD_BLOCK_MANIFEST_STRATEGY`(`src/config/defaults.ts`)로 바꿀 수 있다.
+| 층 | 무엇을 하는가 | 언제 |
+|---|---|---|
+| 편성(manifest) 제거 | InnerTube 응답에서 광고 슬롯 필드를 비운다 | **세션의 첫 곡만** |
+| DOM 스킵 | 광고가 뜨면 음소거 → 스킵 → 끝으로 밀기 | 항상 |
+| 코스메틱 CSS | 피드·마스트헤드 배너를 숨긴다 | 항상 |
 
-> **지우지 않고 비우는 이유.** uBO 원본은 필드를 통째로 삭제한다(`json-prune`).
-> 그렇게 하면 플레이어가 버퍼링 상태에 오래 머문다 —— 실기기 콜드 스타트 3회 평균
-> **10.0초**(6.7 / 15.8 / 7.7). 같은 조건에서 빈 값으로 해소하면 **2.9초**
-> (2.2 / 3.1 / 3.3)로, 차단을 아예 끈 경우(2.9초)와 같다. 필드가 "없는" 상태가
-> 플레이어의 상태 기계를 멈춰 세운다는 뜻이다.
->
-> 방식은 `AD_BLOCK_MANIFEST_STRATEGY`(`src/config/defaults.ts`)로 바꿀 수 있다.
-> `'empty'`(기본) · `'delete'`(uBO 원본) · `'off'`(편성은 두고 DOM 스킵만).
+#### 편성 제거는 첫 곡에만 켠다
 
-이식한 원본 규칙:
+편성에 손대면 플레이어가 재생 전 버퍼 구간에서 멈춰 선다. 곡마다 광고 편성이
+다르니 멈추는 시간도 달라진다 —— "어떤 곡은 빠른데 어떤 곡은 매번 느리다"의 정체다.
 
-| 출처 | 규칙 |
+같은 5곡, 같은 세션에서 잰 버퍼 구간(미디어가 붙은 뒤 소리가 날 때까지):
+
+| 방식 | 측정값(ms) |
 |---|---|
-| uBlockOrigin/uAssets `filters/filters.txt` | `##+js(json-prune, playerResponse.adPlacements playerResponse.playerAds playerResponse.adSlots adPlacements playerAds adSlots important)` |
-| uBlockOrigin/uAssets `filters/filters.txt` | `##+js(json-prune, entries.[-].command.reelWatchEndpoint.adClientParams.isAd)` |
-| brave/adblock-lists `brave-specific.txt` | `##+js(brave-video-bg-play)` |
+| `empty` (빈 값으로 해소) | 4400 / 21175 / 0 / 4349 / 177 |
+| `off` (건드리지 않음) | **125 / 189 / 224 / 274 / 195** |
 
-구현 방식:
+`delete`(uBO 원본)는 더 나빴다 —— 콜드 스타트 평균 10.0초, `off` 는 2.9초.
+필드가 "없는" 상태가 플레이어의 상태 기계를 멈춰 세운다.
 
-1. **`json-prune`** — `JSON.parse` 와 `Response.prototype.json` 을 후킹해 위 경로를 처리한다.
-   원래 타입을 지켜 비운다(배열 → `[]`, 불리언 → `false`). 타입이 바뀌거나 사라지면
-   그 값을 읽는 쪽이 기대하던 모양이 깨져 상태 기계가 멈춘다.
-   `[-]` 와일드카드로 배열 원소도 순회한다. 원문에 광고 키가 없으면 순회를 건너뛴다.
-2. **인라인 응답** — `/watch` 직접 진입 시 HTML 에 박혀 오는 `ytInitialPlayerResponse` 는
-   setter 를 걸어 대입 시점에 가지친다.
-3. **`brave-video-bg-play`** (MIT, mozilla/video-bg-play 기반) — 화면 밖 WebView 는
-   `document.hidden` 이 될 수 있고 그러면 유튜브가 스스로 멈춘다. 가시성 API 를
-   "항상 보이는 중"으로 고정하고, `_lact` 를 5분마다 갱신해 유휴 정지도 막는다.
-4. **최후 방어선** — 그래도 광고가 재생되면 스킵 버튼을 누르거나 `currentTime` 을
-   끝으로 밀어 즉시 종료한다. 단 `ad-showing` 클래스만 믿지 않고 **실제 광고 UI 가
-   DOM 에 있을 때만** 실행한다 —— 클래스는 광고가 끝난 뒤에도 남아 있어서,
-   그것만 보고 스킵하면 멀쩡한 곡을 끝으로 밀어 버린다.
-5. **코스메틱 필터** — 프로모션 배너는 CSS 한 장으로 숨긴다. (매 틱 DOM 을 뒤지지 않는다)
+그런데 `off` 로만 두면 **세션의 첫 재생에 프리롤이 붙는다.** 광고 시간까지 포함해
+재면 이렇다:
 
-이 후킹들은 페이지 스크립트보다 **먼저** 걸려야 의미가 있으므로
-`injectedJavaScriptBeforeContentLoaded` 로 주입한다.
+| 방식 | 첫 곡 | 이후 |
+|---|---|---|
+| `off` | 27.5초 | 2.7~3.1초 |
+| `empty` | 7.7초 | 7.1~14.1초 |
 
-> ⚠️ 광고 차단은 상대가 계속 바뀌는 영역이다. 유튜브가 응답 구조를 바꾸면
-> `PRUNE_PATHS` 를 위 필터 목록의 최신 규칙에 맞춰 갱신해야 한다.
+그래서 **첫 곡만 `empty`, 소리가 실제로 나기 시작하면 `off`** 로 푼다. 각 방식의
+나쁜 쪽만 피하는 셈이다. 이 규칙 하나만 아는 것이 `AdStrategyPolicy`(`adPolicy.ts`)이고,
+값은 `AD_BLOCK_FIRST_PLAY_STRATEGY` / `AD_BLOCK_MANIFEST_STRATEGY`
+(`src/config/defaults.ts`)로 바꾼다.
 
-유튜브가 차단을 탐지해 재생을 막기 시작하면, 매니페스트 가지치기만 끄고
-"재생된 광고 스킵"은 유지할 수 있다.
+#### DOM 스킵
 
-```ts
-new ScriptletRegistry([
-  new AdBlockScriptlet({pruneManifest: false}),
-  new BridgeScriptlet(),
-]);
+편성을 풀어 둔 구간에서는 광고가 실제로 뜨므로 반응이 빨라야 한다.
+`MutationObserver` 로 광고가 뜨는 즉시(감시 틱 1초가 아니라 100ms 안에) 반응하고,
+건너뛰기 **전에 음소거부터** 건다. 사용자가 직접 꺼 둔 소리는 되돌리지 않는다.
+
+스킵 버튼을 눌렀다고 끝난 것으로 치지 않는다 —— 버튼은 광고 시작과 동시에 DOM 에
+들어오지만 몇 초 뒤에야 실제로 눌린다. 눌리든 안 눌리든 `currentTime` 을 끝으로
+밀어 확실히 끝낸다.
+
+#### 코스메틱 CSS
+
+셀렉터는 실기기 DOM 에서 광고의 조상 사슬을 그대로 떠서 정했다:
+
 ```
+ytd-rich-item-renderer > ytd-ad-slot-renderer > ytd-in-feed-ad-layout-renderer
+  > … feed-ad-metadata-view-model … ad-badge-view-model
+```
+
+- 격자 칸까지 지우려면 `:has()` 가 필요한데, **반드시 별도 규칙**이어야 한다.
+  CSS 는 콤마 목록 중 하나만 문법 오류여도 규칙 전체를 버리므로, 같이 두면
+  `:has()` 를 모르는 엔진에서 차단이 통째로 날아간다.
+- `ytd-rich-item-renderer` 나 `yt-lockup-view-model` 처럼 평범한 영상도 쓰는 그릇은
+  숨기면 안 된다. 테스트가 이 오탐을 막는다.
+
+> **유튜브는 Trusted Types 를 강제한다.** 주입 스크립트에서 `innerHTML` 을 쓰면
+> 예외가 난다. DOM 을 만들 때는 `createElement` 만 쓴다.
 
 ### 2-1. 화면 전환은 왜 SPA 가 아닌가
 
@@ -436,35 +432,136 @@ minor·patch·build 는 99 까지만 담기며(major 는 2100 까지), 넘으면
 
 ---
 
-## 백그라운드 재생 — 어디까지 되는가
+## 앱이 하는 일
+
+### 인증 — 스플래시와 갈림길
+
+앱을 켜면 **세션 확인이 끝날 때까지 본 화면을 그리지 않는다.** 확인 전에 그리면
+"로그인이 필요합니다"가 한 번 번쩍였다가 사라진다.
+
+```
+                  ┌── 확인 중 ──→ SplashScreen
+쿠키 + 웹뷰 판정 ─┼── 로그아웃 ──→ SignInScreen  ("구글 로그인으로 이동")
+                  └── 로그인   ──→ 본 화면
+```
+
+판단 근거는 둘이고, 규칙은 `features/auth/sessionPolicy.ts` 한 곳에 있다.
+
+| 근거 | 출처 | 성격 |
+|---|---|---|
+| 세션 쿠키 유무 | 네이티브 `CookieManager` | 없으면 **즉시** 로그아웃 확정 (기다릴 것 없음) |
+| 웹뷰 판정 | `ytcfg.LOGGED_IN` / InnerTube 의 `loggedOut` | 최종심 |
+
+핵심은 **`undefined` 는 "아니다"가 아니라는 것**이다. 쿠키를 *못 읽은 것*과
+*없는 것*을 구분한다. 뭉치면 네이티브 모듈이 없는 환경에서 멀쩡히 로그인한
+사용자가 로그인 화면으로 쫓겨난다.
+
+브릿지는 `PROFILE` 과 별도로 `SESSION` 메시지를 보낸다. `PROFILE` 은 "지금 아는 한
+이렇다"를 계속 갱신하는 값이라 확정 전에도 `isLoggedIn:false` 가 나가지만,
+`SESSION` 은 확정됐을 때 딱 한 번만 나간다.
+
+> 재생 엔진(WebView)은 세 갈래 **모두**에 붙어 있다. 세션을 확인하는 주체가 그
+> WebView 라서, 스플래시 중에 언마운트하면 확인 자체가 시작되지 않는다.
+
+### 계정
+
+계정 팝업 하나가 전부다.
+
+| 동작 | 방식 |
+|---|---|
+| 계정 전환 / 추가 | `accounts.google.com/AccountChooser` 로 이동 |
+| 계정 목록 | InnerTube `account/accounts_list` |
+| 목록에서 전환 | 응답이 준 `accountSigninToken.signinUrl` 로 배경 이동 |
+| 로그아웃 | 네이티브 `CookieManager` 로 세션 쿠키 만료 |
+
+**`ServiceLogin` 을 쓰면 안 된다.** 그쪽은 "세션이 *없으면* 로그인시켜라"라는 뜻이라
+이미 로그인돼 있으면 구글이 곧장 튕겨 버린다 —— 계정 전환을 눌러도 선택 화면을 못 보고
+유튜브 홈만 스쳐 지나갔다. `AccountChooser` 는 세션이 있어도 선택 화면을 띄운다.
+
+**전환에 쿠키를 쓰지 않는다.** 멀티로그인의 활성 계정 선택은 서버가 중재하므로
+손으로 쿠키를 바꿔 끼우는 방식은 되다 말다 한다. 응답에 들어 있는
+`feature=masthead_switcher` 주소 —— 유튜브 자신의 전환기가 쓰는 그 경로 —— 로
+이동시키면 서버가 세션을 갈아 주고 돌아온다.
+
+**로그아웃은 반드시 네이티브다.** 세션 쿠키의 절반이 `HttpOnly` 라 `document.cookie`
+에 보이지 않는다(실기기 확인: `HSID`·`SSID`·`__Secure-*PSID*`·`LOGIN_INFO` 는 JS 불가,
+`SID`·`APISID`·`SAPISID` 는 읽힘). JS 로 지우면 핵심이 남아 로그인 상태가 유지된다.
+지울 때 `PREF`·`SOCS`(동의)·`VISITOR_INFO1_LIVE` 는 남긴다 —— 로그아웃은 "누구인지
+잊는 것"이지 "처음으로 되돌리는 것"이 아니다.
+
+### 잠자기 모드
+
+`features/player/SleepTimerService.ts` —— 시계를 주입받는 순수 타이머라 화면 없이 시험된다.
+
+- **소리가 실제로 날 때부터 센다.** `arm()` 으로 걸어 두고 `begin()` 은 재생이 확인된
+  뒤에 부른다. 이전에는 프리롤 광고 15초가 타이머에 먹혀 2분을 걸면 1분 45초에 끝났다.
+- 페이드아웃은 2분 이상일 때만 고를 수 있다. 이 규칙은 서비스가 갖고 있고 화면은 묻기만 한다.
+
+### 화면 구성
+
+| 화면 | 비고 |
+|---|---|
+| 플레이어 | 세로는 스택, 가로는 좌우 분할. 회전해도 재생이 끊기지 않는다 |
+| 미니 플레이어 | 플레이어 탭 밖에서 뜬다. 같은 `track` 하나를 읽으므로 어긋날 수 없다 |
+| 재생목록 시트 | 앨범아트를 위로 밀면 열린다 |
+| 보관함 | 목록별 표시/숨김을 기기에 저장한다(유튜브 데이터는 건드리지 않는다) |
+| 설정 | 색 테마 · 밝기 · 언어 · 버전 |
+
+### 테마와 언어
+
+- 테마는 `design/tokens.js` 의 팔레트를 `ThemeProvider` 가 nativewind `vars()` 로
+  CSS 변수에 심는다. **화면 코드는 한 줄도 바뀌지 않는다** —— `bg-canvas` 같은 클래스가
+  변수를 읽기 때문이다.
+- 언어는 한국어 사전이 열쇠의 출처다. `en`/`ja` 는 `Messages` 타입을 만족해야 하므로
+  번역을 빠뜨리면 **컴파일이 막힌다.**
+- 둘 다 네이티브 `SharedPreferences` 에 저장하고 `getConstants()` 로 **동기적으로** 읽는다.
+  비동기 저장소였다면 첫 렌더가 기본값으로 그려진 뒤 갈아끼워지는 깜빡임이 생긴다.
+
+---
+
+## 백그라운드 재생
 
 | 상황 | 결과 |
 |---|---|
-| 앱 안에서 탭 전환(플레이어 ↔ 보관함) | ✅ 끊기지 않음 |
+| 앱 안에서 탭 전환(플레이어 ↔ 보관함 ↔ 설정) | ✅ 끊기지 않음 |
 | 재생목록 상세 열기 | ✅ 끊기지 않음 |
-| 홈으로 나가기 / 화면 잠금 | ❌ 멈춤 (아래 참고) |
+| 홈으로 나가기 / 화면 잠금 | ✅ 계속 재생 |
+| 잠금화면·알림에서 재생/일시정지/이전/다음 | ✅ 동작 |
 
 앱 안에서 끊기던 문제는 **화면 이동을 없애서** 해결했다. 예전에는 보관함을 열 때
 SPA 를 보관함 페이지로 이동시켰기 때문에 `/watch` 를 떠나며 음악이 끊겼다.
 지금은 InnerTube 를 직접 호출해 데이터만 가져오므로 페이지가 그대로 있다.
 
-홈/잠금은 아직 안 된다. 시도한 것과 결과를 남겨 둔다.
+### 홈·잠금 상태는 왜 어려웠나
+
+크로미움은 **창 가시성**을 근거로 백그라운드 WebView 의 미디어 파이프라인을 끊는다.
+실기기 로그에서 재생 위치가 `t=154` 에 고정된 채 재생/정지만 반복하는 것으로 확인했다.
+아래는 전부 효과가 없었다.
 
 | 시도 | 결과 |
 |---|---|
-| 포그라운드 서비스 (`PlaybackService`) | ✅ 프로세스는 회수되지 않음 |
-| `document.hidden` 고정 (brave-video-bg-play) | 유튜브의 자체 정지는 막음 |
-| RN 타이머로 웹뷰 찌르기 (`nudge`) | ✅ 웹뷰가 응답은 함 (웹뷰 자체 타이머는 얼어 있음) |
-| `WebView.onResume()` + `resumeTimers()` | ❌ 재생 위치가 흐르지 않음 |
-| `onWindowVisibilityChanged` 리플렉션 호출 | ❌ 효과 없음 (제거함) |
+| 포그라운드 서비스 | 프로세스는 살아남지만 재생은 멈춤 |
+| `document.hidden` 고정 (brave-video-bg-play) | 유튜브의 자체 정지만 막음 |
+| `WebView.onResume()` + `resumeTimers()` | 재생 위치가 흐르지 않음 |
+| `onWindowVisibilityChanged` 리플렉션 호출 | 효과 없음 |
 
-원인은 크로미움이 **창 가시성**을 근거로 백그라운드 WebView 의 미디어 파이프라인을
-끊어 버리는 것이다. 실기기 로그에서 재생 위치가 `t=154` 에 고정된 채 재생/정지만
-반복하는 것으로 확인했다.
+결국 `patch-package` 로 `react-native-webview` 의 `onWindowVisibilityChanged` 를
+덮어써 **항상 `VISIBLE` 을 보고하도록** 했다(`patches/react-native-webview+13.16.1.patch`).
+서드파티를 포크하는 셈이라 마지막 수단이었다.
 
-남은 방법은 `WebView` 를 상속해 `onWindowVisibilityChanged` 를 영구히 덮어쓰는 것인데,
-`react-native-webview` 를 `patch-package` 로 수정해야 한다. 서드파티 라이브러리를
-포크하는 셈이라 판단이 필요해 남겨 두었다.
+> ⚠️ 이 패치 파일에는 `.gradle` 캐시·바이너리 같은 빌드 산출물이 함께 들어가 있어
+> 5MB 가 넘는다. 라이브러리를 올릴 때 다시 만들어야 하며, 그때는 소스 변경만
+> 담기도록 정리하는 편이 좋다.
+
+### 잠금화면 컨트롤
+
+`PlaybackService.kt` 가 `MediaSessionCompat` 을 들고 `MediaStyle` 알림을 띄운다.
+앨범 이미지는 `ArtworkLoader.kt` 가 캐시하며 비동기로 받아 `METADATA_KEY_ALBUM_ART` 로 넣는다.
+
+명령을 웹뷰에 전달할 때 RN 의 `injectJavaScript` 를 쓰지 않는다. 그쪽은 UIManager 의
+뷰 커맨드 큐를 타는데 **액티비티가 멈춰 있으면 그 큐가 흐르지 않아 명령이 사라진다.**
+잠금화면 버튼이 먹지 않던 원인이었고, `nativeWebView.ts` 의 `evaluateInWebViews` 가
+네이티브에서 직접 평가하도록 우회한다.
 
 ## 알려진 한계
 
@@ -472,14 +569,24 @@ SPA 를 보관함 페이지로 이동시켰기 때문에 `/watch` 를 떠나며 
   막는다(`disallowed_useragent`). 탐지 신호는 ① UA 의 `wv` 토큰 ② `X-Requested-With` 헤더
   ③ User-Agent Client Hints 다. ①은 제거했고 ②는 WebView 111+ 가 기본적으로 보내지 않지만,
   ③은 네이티브에서 제어할 수 없다. 지금은 통과하지만 구글이 조이면 언제든 막힐 수 있다.
-  - **Chrome Custom Tabs 로 로그인해 세션을 넘겨받는 우회는 불가능하다.** Custom Tabs 는
-    Chrome 의 쿠키 저장소를 쓰고, 앱 WebView 는 앱 전용 `CookieManager` 를 쓴다. 격리되어 있다.
-  - **OAuth 도 대체재가 아니다.** OAuth 는 액세스 토큰을 줄 뿐, 로그인 상태로 페이지를 띄우는 데
-    필요한 `SAPISID` / `__Secure-3PSID` 웹 세션 쿠키를 주지 않는다.
-- **홈 화면·잠금 상태 재생**: 아직 안 된다. 원인과 시도한 것들은 위의
-  "백그라운드 재생 — 어디까지 되는가" 참고. 앱 안에서의 화면 전환은 끊기지 않는다.
-- **미디어 알림 컨트롤**: 알림은 뜨지만 재생/일시정지 버튼은 없다.
-  `MediaSession` 연동이 필요하다.
+  - **Chrome Custom Tabs 우회는 불가능하다.** Custom Tabs 는 Chrome 의 쿠키 저장소를 쓰고,
+    앱 WebView 는 앱 전용 `CookieManager` 를 쓴다. 격리되어 있다.
+  - **네이티브 OAuth 도 대체재가 아니다.** OAuth 가 주는 것은 ID/액세스 **토큰**이고,
+    youtube.com 이 요구하는 것은 `SID`·`__Secure-1PSID` 같은 웹 **세션 쿠키**다.
+    토큰을 쿠키로 바꾸는 경로(`OAuthLogin`/`MergeSession`)는 구글 1st-party 클라이언트에만
+    열려 있다.
+  - **자체 아이디/비번 UI 도 불가능하다.** BotGuard(`isTrusted`)·CAPTCHA·2단계 인증·passkey
+    때문에 폼 바깥의 상호작용이 반드시 필요하고, 애초에 남의 비밀번호를 앱이 평문으로
+    받아서는 안 된다. 로그인 화면만은 진짜 구글 페이지여야 한다.
+- **다중 계정 전환은 실기기 확인 전이다.** 계정 목록 조회와 전환 경로는 구현·검증했지만
+  (아래 "계정" 참고), 테스트 기기에 구글 계정이 하나뿐이라 실제로 다른 계정으로 바뀌는
+  것까지는 확인하지 못했다.
+- **로그아웃 후에도 국가 도메인 쿠키가 남는다.** 구글은 `.google.co.kr` 처럼 국가 도메인에도
+  세션 쿠키를 복사해 둔다(실기기에서 9건 확인). 이 앱은 youtube.com 과 accounts.google.com
+  만 오가므로 로그아웃 자체는 완결되지만, 사본은 남는다. 서버 세션까지 끊으려면 구글
+  로그아웃 엔드포인트를 한 번 태워야 한다.
+- **재생이 중간에 멈추는 경우**: 드물게 곡 도중 멈추고 스스로 복구하지 못한다. WebView
+  렌더러가 OOM 으로 회수되면 페이지가 초기화되는 것도 확인했다. 원인 추적 중이다.
 - **목록 개수 제한**: 재생목록 영상은 시청 페이지의 재생 큐에서 읽으므로 대략 200개까지다.
   그보다 긴 목록은 continuation 요청 처리가 추가로 필요하다.
 - **iOS**: 현재는 안드로이드만 대상으로 한다.
@@ -490,10 +597,12 @@ SPA 를 보관함 페이지로 이동시켰기 때문에 `/watch` 를 떠나며 
 
 ```
 index.js                        → src/app/App
+version.json                    ★ 버전 단일 출처 (android/app/build.gradle 이 읽는다)
+patches/                        react-native-webview 배경 재생 패치
 src/
 ├── app/                        앱 셸 (조립만 한다)
-│   ├── App.tsx                 프로바이더
-│   ├── AppShell.tsx            탭 전환 + 화면 배치
+│   ├── App.tsx                 프로바이더 (테마 · 언어 · 안전영역)
+│   ├── AppShell.tsx            인증 갈림길 + 탭 전환 + 화면 배치
 │   └── components/             AppHeader, TabBar
 │
 ├── core/                       도메인 엔진 (화면을 모른다)
@@ -501,49 +610,58 @@ src/
 │       ├── HeadlessYoutubeCore.tsx   WebView 호스트 + 명령 API
 │       ├── useYoutubeSession.ts      ★ 엔진 <-> 앱 상태의 유일한 접점
 │       ├── messageParser.ts          웹 메시지 검증
-│       ├── playbackService.ts        포그라운드 서비스 제어
-│       ├── userAgent.ts
-│       └── scriptlets/               주입 스크립트
+│       ├── sessionStore.ts           세션 쿠키 (네이티브)
+│       ├── nativeWebView.ts          액티비티가 멈춰도 닿는 주입 경로
+│       ├── playbackService.ts        포그라운드 서비스 · 잠금화면 컨트롤
+│       ├── playbackTelemetry.ts      재생 시작 지연 계측 (관찰만 한다)
+│       ├── adPolicy.ts               첫 곡만 편성 차단 → 이후 해제
+│       ├── userAgent.ts              로그인용 / 재생용 UA
+│       └── scriptlets/               주입 스크립트 (AdBlock, Bridge)
 │
-├── features/                   사용자 기능 (여기에 폴더를 추가하며 확장)
-│   ├── player/{screens,components}
-│   ├── library/{screens,components}
-│   └── auth/components
+├── features/                   사용자 기능
+│   ├── player/                 플레이어 · 미니 플레이어 · 재생목록 시트 · 잠자기 모드
+│   ├── library/                보관함 · 재생목록 상세 · 표시 목록 관리
+│   ├── auth/                   스플래시 · 로그인 화면 · 계정 팝업 · 세션 규칙
+│   └── settings/               테마 · 밝기 · 언어 · 버전
 │
 ├── design/                     디자인 시스템
-│   ├── tokens.js               ★ 색·둥글기 단일 출처 (tailwind.config.js 와 공유)
-│   ├── tokens.d.ts
-│   └── components/             CircleButton, PillButton
+│   ├── tokens.js               ★ 테마 팔레트 단일 출처 (tailwind.config.js 와 공유)
+│   ├── ThemeProvider.tsx       팔레트를 CSS 변수로 심는다
+│   ├── appearanceStorage.ts    테마 · 밝기 저장 (동기)
+│   ├── usePressScale.ts        누름 반응
+│   └── components/             버튼 · 시트 · 전환 애니메이션 · FadeInImage …
+│
+├── i18n/                       한국어 · 영어 · 일본어
+│   ├── messages.ts             ★ 한국어가 열쇠의 출처
+│   ├── translate.ts            {자리} 치환 + 단수/복수
+│   └── I18nProvider.tsx
 │
 ├── types/                      도메인 타입 (값 없음, 타입만)
-│   ├── models.ts               TrackState, UserProfile, Playlist
-│   ├── bridge.ts               WebToNativeMessage, Diagnostics
-│   └── player.ts               YoutubeController, AppTab
-│
 ├── utils/                      순수 함수
-│   ├── time.ts                 formatDuration, progressRatio
-│   └── guards.ts               unknown 좁히기
-│
-└── config/                     상수
-    ├── urls.ts
-    └── defaults.ts
+└── config/                     상수 (주소 · 기본값)
+
+android/app/src/main/java/com/ytmusicadfree/
+├── PlaybackService.kt          포그라운드 서비스 + MediaSession
+├── ArtworkLoader.kt            잠금화면 앨범 이미지 (캐시)
+├── AppPreferencesModule.kt     테마 · 언어 · 숨긴 목록 · 잠자기 설정 (동기 상수)
+└── SessionCookieModule.kt      세션 쿠키 읽기 · 삭제
 ```
 
 ### 의존 방향
 
 ```
-app  →  features  →  design
- ↓         ↓           ↓
+app  →  features  →  design / i18n
+ ↓         ↓              ↓
 core  →  types / utils / config
 ```
 
 위에서 아래로만 의존한다. `core` 는 화면을 모르고, `types`/`utils` 는 아무것도 모른다.
-그래서 화면을 갈아엎어도 엔진은 그대로고, 엔진을 바꿔도 화면은 그대로다.
+`core` 가 `features` 를 import 하는 일은 없다 —— 그래서 쿠키 저장소처럼 "인프라"인
+것들은 `features/auth` 가 아니라 `core/youtube` 에 있다.
 
 ### 경로 별칭
 
 `@/` 가 `src/` 를 가리킨다 (`babel.config.js` + `tsconfig.json` + `jest.config.js` 3곳이 짝을 이룬다).
-폴더를 옮겨도 `../../../` 가 깨지지 않는다.
 
 ```ts
 import type {TrackState} from '@/types';
@@ -555,14 +673,30 @@ import {CircleButton} from '@/design';
 
 | 하고 싶은 것 | 손댈 곳 |
 |---|---|
-| 화면 추가 | `features/<이름>/` 폴더 + `types/player.ts` 의 `AppTab` + `app/components/TabBar.tsx` 의 `TABS` |
-| 테마 변경 | `design/tokens.js` **한 곳** (tailwind 와 앱 코드가 같이 따라온다) |
+| 화면 추가 | `features/<이름>/` + `types/player.ts` 의 `AppTab` + `TabBar.tsx` 의 `TABS` |
+| 테마 추가 | `design/tokens.js` 의 `themes` + `tokens.d.ts` 의 `ThemeName` (설정 화면이 자동으로 따라온다) |
+| 언어 추가 | `i18n/messages.ts` 에 사전 + `languageStorage.ts` 의 `ResolvedLanguage` |
 | 공용 버튼 추가 | `design/components/` |
 | 재생 명령 추가 | `types/player.ts` 의 `YoutubeController` → `HeadlessYoutubeCore` → 스크립트의 `window.__YTM` |
+| 웹 → 앱 메시지 추가 | `types/bridge.ts` → `messageParser.ts`(검증) → `HeadlessYoutubeCore` |
+
+### 테스트
+
+```bash
+npm test
+```
+
+주입 스크립트는 문자열이라 컴파일러가 지켜 주지 않는다. 그래서 실제로 `vm` 안에서
+돌려 검증한다(`__tests__/scriptlets.test.ts`). 화면 조각은 `__tests__/support/renderWithTheme.tsx`
+가 앱과 같은 프로바이더로 감싸 준다.
+
+**테스트를 믿기 전에 일부러 깨 본다.** 구현을 반대로 바꿨을 때 테스트가 실제로
+실패하는지 확인하지 않으면, 통과하는 테스트가 아무것도 지키지 않고 있을 수 있다.
+실제로 이 방식으로 "무엇도 검증하지 않던" 테스트를 여러 번 잡아냈다.
 
 ### 주입 스크립트를 왜 안 쪼갰나
 
-`BridgeScriptlet` 은 1000줄이 넘지만 하나의 IIFE 다. 안의 함수들이 `innertube`,
+`BridgeScriptlet` 은 2000줄이 넘지만 하나의 IIFE 다. 안의 함수들이 `innertube`,
 `sessionLoggedIn`, `diag` 같은 클로저 변수를 공유하기 때문에, 파일만 나누면
 "어느 조각이 어느 변수를 건드리는지" 를 추적할 수 없는 숨은 결합이 생긴다.
 파일 경계보다 섹션 주석이 더 정직해서 한 파일로 둔다.

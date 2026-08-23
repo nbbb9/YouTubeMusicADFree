@@ -16,11 +16,26 @@ export const YT_LIBRARY_PATH = '/feed/playlists';
 export const YT_LIBRARY_URL = `${YT_ORIGIN}${YT_LIBRARY_PATH}`;
 
 /**
- * 구글은 임베디드 WebView 의 로그인을 차단(disallowed_useragent)하므로
- * Android Chrome UA 로 위장한 상태에서 이 주소로 직접 진입시킨다.
+ * 계정 선택 화면.
+ *
+ * ServiceLogin 을 쓰면 안 된다. 그쪽은 "세션이 **없으면** 로그인시켜라"라는 뜻이라,
+ * 이미 로그인돼 있으면 구글이 할 일이 없다고 보고 continue 로 곧장 튕겨 버린다
+ * —— 계정 전환을 눌러도 선택 화면을 못 보고 유튜브 홈만 스쳐 지나갔다(실기기 확인).
+ *
+ * AccountChooser 는 세션이 있어도 화면을 띄운다. 실기기에서 확인한 내용:
+ *   - 이미 로그인된 계정 목록 + '다른 계정 사용' 이 한 화면에 나온다
+ *   - 계정을 고르면 continue 로 돌아오고, 그때 오버레이가 닫힌다
+ *   - 유튜브 홈을 거치지 않아 프로필 정보가 초기화되지 않는다
+ *
+ * hl 은 넘기지 않는다. 앱 언어는 한/영/일로 갈리는데 여기에 한 언어를 박아 두면
+ * 나머지 언어 사용자가 엉뚱한 말의 로그인 화면을 본다. 비워 두면 구글이
+ * 기기·계정 설정을 따른다.
+ *
+ * 구글은 임베디드 WebView 로그인을 차단하므로(disallowed_useragent)
+ * 이 주소로 갈 때는 Android Chrome UA 로 위장한다(core/youtube/userAgent.ts).
  */
 export const GOOGLE_SIGN_IN_URL =
-  'https://accounts.google.com/ServiceLogin?service=youtube&hl=ko&continue=' +
+  'https://accounts.google.com/AccountChooser?service=youtube&continue=' +
   encodeURIComponent(YT_HOME);
 
 /**

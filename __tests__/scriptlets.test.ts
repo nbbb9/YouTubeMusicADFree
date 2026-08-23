@@ -174,9 +174,7 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
   it("strategy 'off' 는 편성을 그대로 둔다 (DOM 스킵에만 맡긴다)", () => {
     const {sandbox} = boot({manifestStrategy: 'off'});
 
-    const parsed = sandbox.JSON.parse(
-      JSON.stringify({adPlacements: [{adPlacementRenderer: {}}]}),
-    );
+    const parsed = sandbox.JSON.parse(JSON.stringify({adPlacements: [{adPlacementRenderer: {}}]}));
 
     expect(parsed.adPlacements).toHaveLength(1);
   });
@@ -290,6 +288,93 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
     adUiPresent = true;
   });
 
+  describe('코스메틱 필터', () => {
+    /** 주입된 <style> 을 붙잡아 실제로 들어간 CSS 를 읽는다. */
+    const injectedCss = (): string => {
+      let css = '';
+      const head = {
+        appendChild: (node: any) => {
+          css = node.textContent || '';
+        },
+      };
+      const context = createSandbox({
+        document: {
+          readyState: 'complete',
+          documentElement: head,
+          head,
+          getElementById: () => null,
+          querySelector: () => null,
+          createElement: () => ({} as any),
+          addEventListener: () => {},
+        },
+      });
+      vm.runInContext(new AdBlockScriptlet().getSource(), context.sandbox);
+      return css;
+    };
+
+    /** 규칙 하나가 겨냥하는 셀렉터들. 중괄호 앞부분을 콤마로 자른다. */
+    const selectorsOf = (css: string): string[][] =>
+      css
+        .split('}')
+        .filter(rule => rule.includes('{'))
+        .map(rule =>
+          rule
+            .split('{')[0]
+            .split(',')
+            .map(selector => selector.trim())
+            .filter(Boolean),
+        );
+
+    const allSelectors = (css: string) => selectorsOf(css).flat();
+
+    it('스타일시트를 심는다', () => {
+      expect(injectedCss()).toContain('display:none !important');
+    });
+
+    /* 실기기에서 뜬 피드 광고의 조상 사슬에서 확인한 이름들. */
+    it('실제로 관측된 광고 컨테이너를 가린다', () => {
+      const selectors = allSelectors(injectedCss());
+      expect(selectors).toContain('ytd-ad-slot-renderer');
+      expect(selectors).toContain('ytd-in-feed-ad-layout-renderer');
+    });
+
+    /*
+     * 가장 중요한 안전장치. 같은 사슬에 있던 yt-lockup-view-model 이나
+     * ytd-rich-item-renderer 를 통째로 숨기면 평범한 영상까지 사라진다.
+     */
+    it('평범한 화면 요소는 가리지 않는다', () => {
+      const selectors = allSelectors(injectedCss());
+      for (const safe of [
+        'yt-lockup-view-model',
+        'ytd-rich-item-renderer',
+        'ytd-rich-grid-renderer',
+        'ytd-browse',
+        'ytd-app',
+        'tp-yt-paper-dialog',
+      ]) {
+        expect(selectors).not.toContain(safe);
+      }
+    });
+
+    /* music.youtube.com 전용 이름은 이 앱에서 영영 매치되지 않는다. */
+    it('다른 도메인용 죽은 셀렉터가 없다', () => {
+      const dead = allSelectors(injectedCss()).filter(selector => selector.includes('ytmusic-'));
+      expect(dead).toEqual([]);
+    });
+
+    /*
+     * CSS 는 콤마 목록 중 하나만 문법 오류여도 규칙 전체를 버린다.
+     * :has() 를 모르는 엔진에서 나머지 차단까지 날아가지 않도록 격리되어야 한다.
+     */
+    it(':has() 는 다른 셀렉터와 같은 규칙에 섞이지 않는다', () => {
+      for (const rule of selectorsOf(injectedCss())) {
+        if (rule.some(selector => selector.includes(':has('))) {
+          expect(rule).toHaveLength(1);
+        }
+      }
+    });
+  });
+
   it('document.hidden 을 고정해 백그라운드에서도 재생이 멈추지 않게 한다', () => {
     const {sandbox} = boot();
     expect(sandbox.document.hidden).toBe(false);
@@ -299,7 +384,12 @@ describe('AdBlockScriptlet (Brave / uBO json-prune)', () => {
 
 // ────────────────────────────────────────────────────────────────
 describe('BridgeScriptlet', () => {
-  const boot = (pathname = '/feed/playlists', initialData?: unknown) => {
+  const boot = (
+    pathname = '/feed/playlists',
+    initialData?: unknown,
+    /** ytcfg 값을 덮어쓴다. LOGGED_IN 을 undefined 로 두면 '아직 모른다' 상황이 된다. */
+    configOverrides: Record<string, unknown> = {},
+  ) => {
     const pushedUrls: string[] = [];
     /*
      * 매번 새 객체를 돌려주면 스크립트가 "미디어가 갈렸다"고 보고 매 틱 다시
@@ -358,7 +448,8 @@ describe('BridgeScriptlet', () => {
             SESSION_INDEX: '0',
             VISITOR_DATA: 'CgtBQkNERUZH',
             LOGGED_IN: true,
-          })[key],
+            ...configOverrides,
+          }[key]),
       },
     });
     context.sandbox.location.origin = 'https://www.youtube.com';
@@ -478,7 +569,7 @@ describe('BridgeScriptlet', () => {
           INNERTUBE_CONTEXT: {client: {clientName: 'WEB'}},
           SESSION_INDEX: '0',
           LOGGED_IN: true,
-        })[key],
+        }[key]),
     };
 
     let playlistPageHtml = '';
@@ -552,9 +643,83 @@ describe('BridgeScriptlet', () => {
       fireMedia,
       requests,
       respondWith,
+      /** 브릿지가 스스로 부르는 요청에 미리 답을 물려 둔다. */
+      setResponse: (body: any) => {
+        jsonBody = body;
+      },
       loadPlaylist,
       innertubeCalls,
     };
+  };
+
+  /**
+   * 실기기 accounts_list 응답에서 그대로 떠 온 모양.
+   *
+   * 계정 하나뿐인 기기라 두 번째 항목은 같은 구조로 손으로 덧붙였다.
+   * 경로가 아니라 구조(accountName + serviceEndpoint)를 보고 찾으므로,
+   * 유튜브가 감싸는 껍데기를 바꿔도 견딘다.
+   */
+  const accountItem = (name: string, authuser: number, isSelected: boolean) => ({
+    accountItem: {
+      accountName: {simpleText: name},
+      accountPhoto: {thumbnails: [{url: `https://yt3.example/${authuser}=s88`, width: 88}]},
+      isSelected,
+      isDisabled: false,
+      hasChannel: false,
+      accountByline: {simpleText: '개인 계정'},
+      serviceEndpoint: {
+        selectActiveIdentityEndpoint: {
+          supportedTokens: [
+            {accountStateToken: {hasChannel: false, isMerged: true, obfuscatedGaiaId: '1157379'}},
+            {offlineCacheKeyToken: {clientCacheKey: 'O97RG0Rxv41jCfEsg3ufsg'}},
+            {
+              accountSigninToken: {
+                signinUrl:
+                  `/signin?action_handle_signin=true&authuser=${authuser}` +
+                  '&next=%2F&feature=masthead_switcher&skip_identity_prompt=true',
+              },
+            },
+            {datasyncIdToken: {datasyncIdToken: '1157379||'}},
+          ],
+        },
+      },
+    },
+  });
+
+  const ACCOUNTS_RESPONSE = {
+    actions: [
+      {
+        getMultiPageMenuAction: {
+          menu: {
+            multiPageMenuRenderer: {
+              sections: [
+                {
+                  accountSectionListRenderer: {
+                    contents: [
+                      {
+                        accountItemSectionRenderer: {
+                          contents: [
+                            accountItem('yt brave', 0, true),
+                            accountItem('두 번째 계정', 1, false),
+                            /* 전환 주소가 없는 항목은 눌러도 할 수 있는 일이 없다. */
+                            {
+                              accountItem: {
+                                accountName: {simpleText: '전환 불가'},
+                                serviceEndpoint: {},
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    ],
   };
 
   const LIBRARY_RESPONSE = {
@@ -565,9 +730,7 @@ describe('BridgeScriptlet', () => {
             playlistId: 'PLabcdef123456',
             title: {simpleText: '내 플레이리스트'},
             videoCountText: {runs: [{text: '동영상 42개'}]},
-            thumbnails: [
-              {thumbnails: [{url: 'https://i.ytimg.com/vi/a/hq.jpg', width: 480}]},
-            ],
+            thumbnails: [{thumbnails: [{url: 'https://i.ytimg.com/vi/a/hq.jpg', width: 480}]}],
           },
         },
         {
@@ -580,14 +743,74 @@ describe('BridgeScriptlet', () => {
 
   const LIBRARY_REQUEST = '{"browseId":"FEplaylist_aggregation"}';
 
+  describe('계정 목록 / 전환', () => {
+    /** requestAccounts 는 스스로 InnerTube 를 부른다. 그 응답을 흘려 넣는다. */
+    const askAccounts = async (context: any, response: unknown) => {
+      context.setResponse(response);
+      context.sandbox.window.__YTM.requestAccounts();
+      /* buildAuthHeader 가 WebCrypto 를 거치므로 한 박자 기다린다. */
+      await new Promise<void>(resolve => setTimeout(resolve, 30));
+      const call = context.requests.filter((request: any) =>
+        request.url.includes('account/accounts_list'),
+      );
+      expect(call).toHaveLength(1);
+      return response;
+    };
+
+    it('실기기 응답 모양에서 계정과 전환 주소를 뽑는다', async () => {
+      const context = boot();
+      await askAccounts(context, ACCOUNTS_RESPONSE);
+      await new Promise<void>(resolve => setTimeout(resolve, 20));
+
+      const accounts = messagesOfType(context.posted, 'ACCOUNTS').pop();
+      expect(accounts).toBeDefined();
+      expect(accounts!.payload).toEqual([
+        {
+          name: 'yt brave',
+          photoUrl: 'https://yt3.example/0=s88',
+          isSelected: true,
+          signinUrl:
+            '/signin?action_handle_signin=true&authuser=0&next=%2F' +
+            '&feature=masthead_switcher&skip_identity_prompt=true',
+        },
+        {
+          name: '두 번째 계정',
+          photoUrl: 'https://yt3.example/1=s88',
+          isSelected: false,
+          signinUrl:
+            '/signin?action_handle_signin=true&authuser=1&next=%2F' +
+            '&feature=masthead_switcher&skip_identity_prompt=true',
+        },
+      ]);
+    });
+
+    /* 유튜브가 내려준 주소를 그대로 써야 한다. 손으로 조립하면 서버가 거부한다. */
+    it('전환은 응답에서 받은 주소로 이동한다', () => {
+      const context = boot();
+
+      context.sandbox.window.__YTM.switchAccount('/signin?authuser=1&next=%2F');
+
+      expect(context.sandbox.location.href).toBe(
+        'https://www.youtube.com/signin?authuser=1&next=%2F',
+      );
+    });
+
+    it('빈 주소로는 이동하지 않는다', () => {
+      const context = boot();
+      const before = context.sandbox.location.href;
+
+      context.sandbox.window.__YTM.switchAccount('');
+
+      expect(context.sandbox.location.href).toBe(before);
+    });
+  });
+
   it('보관함 browse 응답에서 재생목록만 추출한다', async () => {
     const {posted, respondWith} = boot();
 
-    await respondWith(
-      'https://www.youtube.com/youtubei/v1/browse',
-      LIBRARY_RESPONSE,
-      {body: LIBRARY_REQUEST},
-    );
+    await respondWith('https://www.youtube.com/youtubei/v1/browse', LIBRARY_RESPONSE, {
+      body: LIBRARY_REQUEST,
+    });
 
     const library = messagesOfType(posted, 'LIBRARY').pop();
     expect(library).toBeDefined();
@@ -605,22 +828,18 @@ describe('BridgeScriptlet', () => {
     const {posted, respondWith} = boot('/');
 
     // 홈에도 재생목록 카드가 있지만 browseId 가 보관함이 아니므로 무시해야 한다.
-    await respondWith(
-      'https://www.youtube.com/youtubei/v1/browse',
-      LIBRARY_RESPONSE,
-      {body: '{"browseId":"FEwhat_to_watch"}'},
-    );
+    await respondWith('https://www.youtube.com/youtubei/v1/browse', LIBRARY_RESPONSE, {
+      body: '{"browseId":"FEwhat_to_watch"}',
+    });
 
     expect(messagesOfType(posted, 'LIBRARY')).toHaveLength(0);
   });
 
   it('보관함에 이미 머물러 있으면 캐시된 목록을 즉시 되돌려준다', async () => {
     const {sandbox, posted, respondWith} = boot();
-    await respondWith(
-      'https://www.youtube.com/youtubei/v1/browse',
-      LIBRARY_RESPONSE,
-      {body: LIBRARY_REQUEST},
-    );
+    await respondWith('https://www.youtube.com/youtubei/v1/browse', LIBRARY_RESPONSE, {
+      body: LIBRARY_REQUEST,
+    });
     posted.length = 0;
 
     sandbox.window.__YTM.openLibrary();
@@ -714,6 +933,70 @@ describe('BridgeScriptlet', () => {
     expect(profiles.every(message => message.payload.isLoggedIn === false)).toBe(true);
   });
 
+  describe('세션 판정', () => {
+    /*
+     * 이 화면 깜빡임의 뿌리. PROFILE 은 확정 전에도 isLoggedIn:false 를 내보내므로
+     * 그것만 보면 "아직 모른다"와 "로그아웃"이 같아 보인다. SESSION 은 확정됐을
+     * 때만 나와야 한다.
+     */
+    it('확정 전에는 아무 판정도 내보내지 않는다', () => {
+      const {posted, tickers} = boot('/', undefined, {LOGGED_IN: undefined});
+      tickers.forEach(fn => fn());
+
+      expect(messagesOfType(posted, 'SESSION')).toHaveLength(0);
+
+      /*
+       * 그동안 PROFILE 은 isLoggedIn:false 를 내보내고 있다. 바로 이 값을
+       * 로그아웃으로 읽어서 화면이 깜빡였다 —— 그래서 둘을 나눠 두었다.
+       */
+      const profile = messagesOfType(posted, 'PROFILE').pop();
+      expect(profile).toBeDefined();
+      expect(profile!.payload.isLoggedIn).toBe(false);
+    });
+
+    it('유튜브가 로그아웃이라고 답하면 로그아웃으로 판정한다', async () => {
+      const {posted, respondWith} = boot('/');
+
+      await respondWith('https://www.youtube.com/youtubei/v1/browse', {
+        responseContext: {mainAppWebResponseContext: {loggedOut: true}},
+      });
+
+      expect(messagesOfType(posted, 'SESSION').pop()!.payload).toEqual({status: 'signedOut'});
+    });
+
+    it('유튜브가 로그인이라고 답하면 로그인으로 판정한다', async () => {
+      const {posted, respondWith} = boot('/');
+
+      await respondWith('https://www.youtube.com/youtubei/v1/browse', {
+        responseContext: {mainAppWebResponseContext: {loggedOut: false}},
+      });
+
+      expect(messagesOfType(posted, 'SESSION').pop()!.payload).toEqual({status: 'signedIn'});
+    });
+
+    /* ytcfg.LOGGED_IN 은 페이지가 스스로 적어 둔 값이라 그 자체로 결론이다. */
+    it('ytcfg 의 LOGGED_IN 이 boolean 이면 그것으로 판정한다', () => {
+      const {posted} = boot('/');
+
+      const verdicts = messagesOfType(posted, 'SESSION');
+      expect(verdicts).toHaveLength(1);
+      expect(verdicts[0].payload).toEqual({status: 'signedIn'});
+    });
+
+    it('같은 판정을 두 번 보내지 않는다', async () => {
+      const {posted, respondWith} = boot('/');
+
+      await respondWith('https://www.youtube.com/youtubei/v1/browse', {
+        responseContext: {mainAppWebResponseContext: {loggedOut: false}},
+      });
+      await respondWith('https://www.youtube.com/youtubei/v1/browse', {
+        responseContext: {mainAppWebResponseContext: {loggedOut: false}},
+      });
+
+      expect(messagesOfType(posted, 'SESSION')).toHaveLength(1);
+    });
+  });
+
   // 보관함으로 "전체 로드"되어 들어온 경우 (SPA 라우팅 폴백 경로)
   it('페이지에 박힌 ytInitialData 만으로도 보관함을 읽는다', () => {
     const {posted} = boot('/feed/playlists', LIBRARY_RESPONSE);
@@ -727,7 +1010,10 @@ describe('BridgeScriptlet', () => {
   describe('재생 시작 지점', () => {
     /** 재생을 걸었을 때 SPA 가 가려고 한 주소. */
     const requestedPath = (navLinks: Array<{href?: string}>) =>
-      navLinks.map(link => link.href).filter(Boolean).pop() ?? '';
+      navLinks
+        .map(link => link.href)
+        .filter(Boolean)
+        .pop() ?? '';
 
     it('곡을 고르면 t=0 을 붙여 언제나 처음부터 튼다', () => {
       const {sandbox, navLinks} = boot('/watch');
@@ -810,7 +1096,11 @@ describe('BridgeScriptlet', () => {
       });
       tick();
 
-      expect(messagesOfType(posted, 'TRACK').map(m => m.payload.title).pop()).toBe('진짜 제목');
+      expect(
+        messagesOfType(posted, 'TRACK')
+          .map(m => m.payload.title)
+          .pop(),
+      ).toBe('진짜 제목');
     });
 
     it('재생할 미디어가 없으면 이름을 내보내지 않는다', async () => {
@@ -894,7 +1184,9 @@ describe('BridgeScriptlet', () => {
 
   describe('로딩 상태 — 소리가 실제로 날 때까지', () => {
     const loadingOf = (posted: Array<{type: string; payload: any}>) =>
-      messagesOfType(posted, 'TRACK').map(m => m.payload.isLoading).pop();
+      messagesOfType(posted, 'TRACK')
+        .map(m => m.payload.isLoading)
+        .pop();
 
     it('재생 중으로 바뀌어도 위치가 안 늘면 아직 로딩이다 (버퍼링)', () => {
       const {sandbox, posted, media, tick} = bootWithPlayer();
@@ -949,13 +1241,21 @@ describe('BridgeScriptlet', () => {
       tick();
       media.currentTime = 11;
       tick();
-      expect(messagesOfType(posted, 'TRACK').map(m => m.payload.isLoading).pop()).toBe(false);
+      expect(
+        messagesOfType(posted, 'TRACK')
+          .map(m => m.payload.isLoading)
+          .pop(),
+      ).toBe(false);
 
       /* 아직 곡이 바뀌기 전인데도 표시는 곧바로 켜져야 한다. */
       sandbox.window.__YTM.next();
       tick();
 
-      expect(messagesOfType(posted, 'TRACK').map(m => m.payload.isLoading).pop()).toBe(true);
+      expect(
+        messagesOfType(posted, 'TRACK')
+          .map(m => m.payload.isLoading)
+          .pop(),
+      ).toBe(true);
     });
 
     it('이전도 마찬가지다', () => {
@@ -971,7 +1271,11 @@ describe('BridgeScriptlet', () => {
       sandbox.window.__YTM.prev();
       tick();
 
-      expect(messagesOfType(posted, 'TRACK').map(m => m.payload.isLoading).pop()).toBe(true);
+      expect(
+        messagesOfType(posted, 'TRACK')
+          .map(m => m.payload.isLoading)
+          .pop(),
+      ).toBe(true);
     });
   });
 
@@ -1068,20 +1372,24 @@ describe('BridgeScriptlet', () => {
       setPlaylistPage({
         contents: {
           twoColumnWatchNextResults: {
-            playlist: {playlist: {contents: [
-              {
-                playlistPanelVideoRenderer: {
-                  videoId: 'vid1',
-                  title: {runs: [{text: '첫 영상'}]},
-                  longBylineText: {runs: [{text: '채널명'}]},
-                  lengthText: {simpleText: '3:45'},
-                },
+            playlist: {
+              playlist: {
+                contents: [
+                  {
+                    playlistPanelVideoRenderer: {
+                      videoId: 'vid1',
+                      title: {runs: [{text: '첫 영상'}]},
+                      longBylineText: {runs: [{text: '채널명'}]},
+                      lengthText: {simpleText: '3:45'},
+                    },
+                  },
+                  {
+                    // videoId 가 없으면 재생할 수 없으므로 걸러져야 한다
+                    playlistPanelVideoRenderer: {title: {runs: [{text: '깨진 항목'}]}},
+                  },
+                ],
               },
-              {
-                // videoId 가 없으면 재생할 수 없으므로 걸러져야 한다
-                playlistPanelVideoRenderer: {title: {runs: [{text: '깨진 항목'}]}},
-              },
-            ]}},
+            },
           },
         },
       });
@@ -1156,10 +1464,17 @@ describe('BridgeScriptlet', () => {
 
     const api = sandbox.window.__YTM;
     [
-      'play', 'pause', 'toggle', 'next', 'prev', 'seek',
-      'playPlaylist', 'openPlaylist', 'playTrack', 'openLibrary', 'resync',
-    ].forEach(
-      method => expect(typeof api[method]).toBe('function'),
-    );
+      'play',
+      'pause',
+      'toggle',
+      'next',
+      'prev',
+      'seek',
+      'playPlaylist',
+      'openPlaylist',
+      'playTrack',
+      'openLibrary',
+      'resync',
+    ].forEach(method => expect(typeof api[method]).toBe('function'));
   });
 });

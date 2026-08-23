@@ -8,9 +8,11 @@ import type {
 
 import {GOOGLE_SIGN_IN_URL, HEADLESS_VIEWPORT, YT_HOME, YT_LIBRARY_URL, YT_ORIGIN} from '@/config';
 import type {
+  AccountOption,
   Diagnostics,
   Playlist,
   PlaylistTracksPayload,
+  SessionVerdict,
   TrackState,
   UserProfile,
   YoutubeController,
@@ -35,6 +37,10 @@ export interface HeadlessYoutubeCoreProps {
   onLibrary(playlists: Playlist[]): void;
   onPlaylistTracks(payload: PlaylistTracksPayload): void;
   onAdBlocked(count: number): void;
+  /** 이 기기에 로그인된 계정들. 목록을 요청했을 때만 온다. */
+  onAccounts(accounts: AccountOption[]): void;
+  /** 세션 확인 결과. 확정됐을 때 한 번만 온다. */
+  onSession(verdict: SessionVerdict): void;
   onDiagnostics(diagnostics: Diagnostics): void;
   /** 현재 로드된 주소가 바뀔 때마다 호출된다. 로그인 완료 판정에 쓴다. */
   onNavigate(url: string): void;
@@ -57,6 +63,8 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
       onLibrary,
       onPlaylistTracks,
       onAdBlocked,
+      onAccounts,
+      onSession,
       onDiagnostics,
       onNavigate,
       onReady,
@@ -138,6 +146,12 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
         playPlaylist: playlistId => call('playPlaylist', playlistId),
         openPlaylist: playlistId => call('openPlaylist', playlistId),
         playTrack: (videoId, playlistId) => call('playTrack', videoId, playlistId),
+        requestAccounts: () => call('requestAccounts'),
+        /*
+         * 계정 전환은 SPA 라우팅이 아니라 전체 이동이다. 서버가 세션을 갈아 주는
+         * 왕복이라 문서를 새로 받아야 한다 —— 브릿지도 그때 다시 살아난다.
+         */
+        switchAccount: signinUrl => call('switchAccount', signinUrl),
         resync: () => call('resync'),
         nudge: () => call('nudge'),
         reload: () => webViewRef.current?.reload(),
@@ -181,6 +195,12 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
           case 'PLAYLIST_TRACKS':
             onPlaylistTracks(message.payload);
             break;
+          case 'SESSION':
+            onSession(message.payload);
+            break;
+          case 'ACCOUNTS':
+            onAccounts(message.payload);
+            break;
           case 'ADBLOCK':
             onAdBlocked(message.payload.blocked);
             break;
@@ -200,7 +220,17 @@ export const HeadlessYoutubeCore = forwardRef<YoutubeController, HeadlessYoutube
             break;
         }
       },
-      [onTrack, onProfile, onLibrary, onPlaylistTracks, onAdBlocked, onDiagnostics, onReady],
+      [
+        onTrack,
+        onProfile,
+        onLibrary,
+        onPlaylistTracks,
+        onAccounts,
+        onSession,
+        onAdBlocked,
+        onDiagnostics,
+        onReady,
+      ],
     );
 
     /**

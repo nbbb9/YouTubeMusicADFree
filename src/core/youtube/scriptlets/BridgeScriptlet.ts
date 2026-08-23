@@ -967,6 +967,88 @@ export class BridgeScriptlet implements IScriptlet {
       });
   }
 
+  /* ================================================================== *
+   * 계정 목록 / 계정 전환
+   * ================================================================== */
+
+  /**
+   * accounts_list 응답에서 계정만 뽑는다.
+   *
+   * 실기기 응답에서 확인한 모양(경로는 바뀔 수 있어 깊이 탐색으로 찾는다):
+   *   multiPageMenuRenderer.sections[].accountSectionListRenderer
+   *     .contents[].accountItemSectionRenderer.contents[].accountItem
+   *       { accountName, accountPhoto, isSelected, hasChannel, serviceEndpoint }
+   *
+   * serviceEndpoint 안의 accountSigninToken.signinUrl 이 전환의 열쇠다.
+   * 유튜브 자신의 계정 전환기(feature=masthead_switcher)가 쓰는 바로 그 주소라,
+   * 그리로 이동하면 서버가 활성 계정을 바꿔 주고 next 로 되돌려 준다.
+   */
+  function signinUrlOf(item) {
+    var endpoint = item.serviceEndpoint &&
+      item.serviceEndpoint.selectActiveIdentityEndpoint;
+    var tokens = (endpoint && endpoint.supportedTokens) || [];
+    for (var i = 0; i < tokens.length; i++) {
+      var token = tokens[i] && tokens[i].accountSigninToken;
+      if (token && token.signinUrl) { return String(token.signinUrl); }
+    }
+    return '';
+  }
+
+  function collectAccounts(node, depth, out, seen) {
+    if (!node || typeof node !== 'object' || depth > 14) { return out; }
+
+    if (node.accountName && node.serviceEndpoint) {
+      var name = deepFindAccountName(node.accountName, 0) ||
+        (node.accountName.simpleText || '');
+      var signinUrl = signinUrlOf(node);
+      /* 전환할 방법이 없는 항목은 목록에 올리지 않는다. 눌러도 아무 일이 없다. */
+      if (name && signinUrl && !seen[signinUrl]) {
+        seen[signinUrl] = true;
+        out.push({
+          name: name,
+          photoUrl: upscale(deepFindThumbnail(node.accountPhoto, 0) || ''),
+          isSelected: !!node.isSelected,
+          signinUrl: signinUrl
+        });
+      }
+      return out;
+    }
+
+    var keys = Object.keys(node);
+    for (var i = 0; i < keys.length; i++) {
+      collectAccounts(node[keys[i]], depth + 1, out, seen);
+    }
+    return out;
+  }
+
+  function requestAccounts() {
+    innertubeRequest('account/accounts_list', {})
+      .then(function (data) {
+        post('ACCOUNTS', collectAccounts(data, 0, [], {}));
+      })
+      .catch(function () {
+        /* 실패하면 조용히 빈 목록. 계정 전환은 구글 화면으로도 갈 수 있다. */
+        post('ACCOUNTS', []);
+      });
+  }
+
+  /**
+   * 계정 전환.
+   *
+   * 쿠키를 건드리지 않는다. 멀티로그인의 활성 계정 선택은 서버가 중재하므로
+   * 손으로 쿠키를 바꿔 끼우는 방식은 되다 말다 한다. 유튜브가 스스로 쓰는
+   * 경로로 이동시키면 서버가 세션을 갈아 주고 돌아온다.
+   *
+   * 이동 뒤에는 문서가 새로 뜨고 브릿지도 다시 살아나므로, 앱은 READY 를 받아
+   * 평소대로 상태를 다시 맞추면 된다.
+   */
+  function switchAccount(signinUrl) {
+    if (!signinUrl) { return; }
+    window.location.href = signinUrl.indexOf('http') === 0
+      ? signinUrl
+      : window.location.origin + signinUrl;
+  }
+
   /* 직접 호출이 불가능할 때의 폴백: 보관함 페이지로 이동해 응답/인라인 데이터를 읽는다. */
   function openLibraryByNavigation() {
     if (isLibraryPath()) {
@@ -1049,7 +1131,23 @@ export class BridgeScriptlet implements IScriptlet {
    */
   var sessionLoggedIn = false;
 
+  /**
+   * 세션 판정. '' 은 "아직 모른다"이며 밖으로 내보내지 않는다.
+   *
+   * PROFILE 과 나누어 두는 이유: PROFILE 은 "지금 아는 한 이렇다"를 계속 갱신하는
+   * 값이라 판정 전에도 isLoggedIn:false 가 나간다. 그걸 로그아웃으로 읽으면 앱이
+   * 로그인 화면을 한 번 번쩍이고 곧 되돌린다. 판정은 확정됐을 때 딱 한 번만 말한다.
+   */
+  var sessionVerdict = '';
+
+  function decideSession(verdict) {
+    if (!onYouTube() || sessionVerdict === verdict) { return; }
+    sessionVerdict = verdict;
+    post('SESSION', {status: verdict});
+  }
+
   function markLoggedIn() {
+    decideSession('signedIn');
     if (sessionLoggedIn) { return; }
     sessionLoggedIn = true;
     lastProfileJson = '';   /* 즉시 다시 방송되도록 */
@@ -1061,7 +1159,27 @@ export class BridgeScriptlet implements IScriptlet {
   function readLoggedOutFlag(data) {
     var context = data && data.responseContext && data.responseContext.mainAppWebResponseContext;
     if (!context || typeof context.loggedOut !== 'boolean') { return; }
-    if (context.loggedOut === false) { markLoggedIn(); }
+    if (context.loggedOut === false) { markLoggedIn(); return; }
+    /* 유튜브가 직접 "로그아웃 상태"라고 답했다. 이보다 확실한 근거는 없다. */
+    decideSession('signedOut');
+  }
+
+  /**
+   * ytcfg 의 LOGGED_IN 을 판정 근거로 쓴다.
+   *
+   * 아직 채워지지 않았으면 undefined 라 아무 말도 하지 않는다 —— 그 상태를
+   * 로그아웃으로 읽는 것이 바로 깜빡임의 원인이다. boolean 일 때만 결론을 낸다.
+   */
+  function checkConfigVerdict() {
+    if (sessionVerdict || !onYouTube()) { return; }
+    var flag;
+    try {
+      flag = window.ytcfg && typeof window.ytcfg.get === 'function'
+        ? window.ytcfg.get('LOGGED_IN')
+        : undefined;
+    } catch (e) { return; }
+    if (typeof flag !== 'boolean') { return; }
+    decideSession(flag ? 'signedIn' : 'signedOut');
   }
 
   function hasAuthHeader(init) {
@@ -2154,9 +2272,13 @@ export class BridgeScriptlet implements IScriptlet {
     } catch (e) {}
   }
 
+  /* 문서가 뜨자마자 한 번. ytcfg 는 보통 이 시점에 이미 채워져 있다. */
+  checkConfigVerdict();
+
   window.setInterval(function () {
     try {
       checkInlineLoginSignals();
+      checkConfigVerdict();
       postDiag();
       bindMedia();
       observePlayback();
@@ -2192,6 +2314,8 @@ export class BridgeScriptlet implements IScriptlet {
 
   window.__YTM = {
     play: play,
+    requestAccounts: requestAccounts,
+    switchAccount: switchAccount,
     pause: pause,
     toggle: toggle,
     next: next,
@@ -2274,6 +2398,12 @@ export class BridgeScriptlet implements IScriptlet {
     },
 
     resync: function () {
+      /*
+       * 앱이 다시 물어보면 이미 내린 판정을 그대로 다시 말해 준다.
+       * 단 유튜브 밖(구글 로그인 화면)에서는 침묵한다 —— 그 페이지의 상태를
+       * 유튜브 세션으로 오인시키면 안 된다.
+       */
+      if (sessionVerdict && onYouTube()) { post('SESSION', {status: sessionVerdict}); }
       lastProfileJson = '';
       accountNameRequested = false;
       emitTrack(true);

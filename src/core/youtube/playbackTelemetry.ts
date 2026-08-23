@@ -46,10 +46,7 @@ export class PlaybackStartupProfiler {
   private mediaAt: number | null = null;
   private reloaded = false;
 
-  constructor(
-    private readonly report: StartupReporter,
-    private readonly now: Clock = Date.now,
-  ) {}
+  constructor(private readonly report: StartupReporter, private readonly now: Clock = Date.now) {}
 
   /**
    * 사용자가 곡을 골랐다.

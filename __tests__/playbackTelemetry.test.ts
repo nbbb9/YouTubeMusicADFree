@@ -1,7 +1,4 @@
-import {
-  PlaybackStartupProfiler,
-  formatStartupProfile,
-} from '@/core/youtube/playbackTelemetry';
+import {PlaybackStartupProfiler, formatStartupProfile} from '@/core/youtube/playbackTelemetry';
 import type {StartupProfile} from '@/core/youtube/playbackTelemetry';
 import {AdStrategyPolicy} from '@/core/youtube/adPolicy';
 import {EMPTY_TRACK} from '@/config';
@@ -27,9 +24,7 @@ describe('PlaybackStartupProfiler', () => {
     clock.advance(5000);
     profiler.observe(track({videoId: 'abc', duration: 200, isPlaying: true})); // 소리가 났다
 
-    expect(reports).toEqual([
-      {label: 'abc', toMediaMs: 2000, toSoundMs: 7000, reloaded: false},
-    ]);
+    expect(reports).toEqual([{label: 'abc', toMediaMs: 2000, toSoundMs: 7000, reloaded: false}]);
   });
 
   it('광고가 지나가는 동안은 시작으로 세지 않는다', () => {
