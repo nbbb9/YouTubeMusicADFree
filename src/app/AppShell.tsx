@@ -1,11 +1,15 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {BackHandler, StyleSheet, View} from 'react-native';
+import {Alert, BackHandler, StyleSheet, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {HeadlessYoutubeCore, useYoutubeSession} from '@/core/youtube';
 import {MINI_PLAYER_HEIGHT, Reveal, ScreenTransition, TAB_BAR_HEIGHT} from '@/design';
 import {AccountSheet} from '@/features/auth/components/AccountSheet';
 import {SignInOverlay} from '@/features/auth/components/SignInOverlay';
+import {SignInScreen} from '@/features/auth/screens/SignInScreen';
+import {SplashScreen} from '@/features/auth/screens/SplashScreen';
+import {profileForSession} from '@/features/auth/sessionPolicy';
+import {useSessionGate} from '@/features/auth/useSessionGate';
 import {PlaylistVisibilitySheet} from '@/features/library/components/PlaylistVisibilitySheet';
 import {useHiddenPlaylists} from '@/features/library/useHiddenPlaylists';
 import {LibraryScreen} from '@/features/library/screens/LibraryScreen';
@@ -16,10 +20,12 @@ import {SleepTimerSheet} from '@/features/player/components/SleepTimerSheet';
 import {useSleepTimer} from '@/features/player/useSleepTimer';
 import {PlayerScreen} from '@/features/player/screens/PlayerScreen';
 import {SettingsScreen} from '@/features/settings/screens/SettingsScreen';
+import {useTranslate} from '@/i18n';
 import type {AppTab, Playlist, PlaylistTrack} from '@/types';
 
 import {AppHeader} from './components/AppHeader';
 import {TabBar} from './components/TabBar';
+import {useSheetStack} from './navigation/useSheetStack';
 
 /** 로그인 오버레이 헤더가 차지하는 높이. WebView 를 그만큼 아래로 민다. */
 const SIGN_IN_HEADER_HEIGHT = 56;
@@ -34,16 +40,18 @@ const SIGN_IN_HEADER_HEIGHT = 56;
  * 그 안의 상세 화면 하나뿐이라 지역 상태로 충분하다.
  */
 export const AppShell = () => {
+  const t = useTranslate();
   const insets = useSafeAreaInsets();
   const {state, actions, coreProps} = useYoutubeSession();
+  /* 어느 화면을 그릴지는 여기서만 정한다. 판단 규칙은 sessionPolicy 가 갖고 있다. */
+  const sessionStatus = useSessionGate(state.sessionVerdict);
+  /* 화면은 판정을 따른다. 계정 이름이 늦게 와도 로그인 여부가 흔들리지 않는다. */
+  const profile = profileForSession(state.profile, sessionStatus);
 
   const [tab, setTab] = useState<AppTab>('PLAYER');
   /** 보관함 안에서 열어 본 재생목록. null 이면 목록 화면을 보여 준다. */
   const [openedPlaylist, setOpenedPlaylist] = useState<Playlist | null>(null);
-  const [isAccountOpen, setAccountOpen] = useState(false);
-  const [isQueueOpen, setQueueOpen] = useState(false);
-  const [isVisibilityOpen, setVisibilityOpen] = useState(false);
-  const [isSleepOpen, setSleepOpen] = useState(false);
+  const sheets = useSheetStack();
 
   /*
    * 잠자기 타이머. 세는 일과 음량 계산은 서비스가 하고, 여기서는 재생 조작만 빌려준다.
@@ -59,8 +67,8 @@ export const AppShell = () => {
   const handleSleepStart = useCallback(() => {
     actions.playPlaylist(sleep.settings.playlistId);
     sleep.start();
-    setSleepOpen(false);
-  }, [actions, sleep]);
+    sheets.sleep.close();
+  }, [actions, sleep, sheets]);
 
   /*
    * 어떤 목록을 감출지는 이 기기의 보기 방식이다. 세션이 받아 온 원본 목록은
@@ -70,9 +78,28 @@ export const AppShell = () => {
 
   /* 계정 전환은 팝업을 닫고 로그인 화면으로 넘긴다. 둘이 겹쳐 뜨면 안 된다. */
   const handleSwitchAccount = useCallback(() => {
-    setAccountOpen(false);
+    sheets.account.close();
     actions.openSignIn();
-  }, [actions]);
+  }, [actions, sheets.account]);
+
+  /*
+   * 로그아웃은 되돌릴 수 없다 —— 다시 들으려면 2단계 인증까지 포함한 구글 로그인을
+   * 처음부터 해야 한다. 잘못 눌러서 그렇게 되는 일이 없도록 여기서 한 번 묻는다.
+   * 시트는 이 사정을 모른 채 "눌렸다"만 알려 준다.
+   */
+  const handleSignOut = useCallback(() => {
+    Alert.alert(t('account.signOutTitle'), t('account.signOutBody'), [
+      {text: t('common.cancel'), style: 'cancel'},
+      {
+        text: t('account.signOut'),
+        style: 'destructive',
+        onPress: () => {
+          sheets.account.close();
+          actions.signOut();
+        },
+      },
+    ]);
+  }, [actions, sheets.account, t]);
 
   const handleTabSelect = useCallback(
     (next: AppTab) => {
@@ -123,10 +150,10 @@ export const AppShell = () => {
    */
   const handleSelectQueueTrack = useCallback(
     (track: PlaylistTrack) => {
-      setQueueOpen(false);
+      sheets.queue.close();
       actions.playTrack(track.videoId, state.playlistTracks?.playlistId ?? '');
     },
-    [actions, state.playlistTracks],
+    [actions, sheets, state.playlistTracks],
   );
 
   /*
@@ -148,20 +175,7 @@ export const AppShell = () => {
    */
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (isSleepOpen) {
-        setSleepOpen(false);
-        return true;
-      }
-      if (isVisibilityOpen) {
-        setVisibilityOpen(false);
-        return true;
-      }
-      if (isQueueOpen) {
-        setQueueOpen(false);
-        return true;
-      }
-      if (isAccountOpen) {
-        setAccountOpen(false);
+      if (sheets.closeTopmost()) {
         return true;
       }
       if (state.isSignInVisible) {
@@ -180,16 +194,7 @@ export const AppShell = () => {
     });
 
     return () => subscription.remove();
-  }, [
-    state.isSignInVisible,
-    isAccountOpen,
-    isQueueOpen,
-    isVisibilityOpen,
-    isSleepOpen,
-    tab,
-    openedPlaylist,
-    actions,
-  ]);
+  }, [state.isSignInVisible, sheets, tab, openedPlaylist, actions]);
 
   const handlePlayAll = useCallback(() => {
     if (!openedPlaylist) {
@@ -224,24 +229,62 @@ export const AppShell = () => {
       <LibraryScreen
         playlists={hidden.visible(state.playlists)}
         isLoading={state.isLibraryLoading}
-        isLoggedIn={state.profile.isLoggedIn}
+        isLoggedIn={profile.isLoggedIn}
         diagnostics={state.diagnostics}
         onOpen={handleOpenPlaylist}
         onPlay={handlePlayPlaylist}
         onRefresh={actions.refreshLibrary}
-        onEditVisibility={() => setVisibilityOpen(true)}
+        onEditVisibility={sheets.visibility.open}
       />
     );
   };
 
+  /*
+   * 세션 확인이 끝나기 전에는 본 화면을 그리지 않는다.
+   *
+   * 재생 엔진(HeadlessYoutubeCore)만은 어느 상태에서나 붙어 있어야 한다 ——
+   * 세션을 확인하는 주체가 그 웹뷰이고, 언마운트하면 확인 자체가 시작되지 않는다.
+   * 그래서 아래 세 갈래가 모두 같은 엔진을 껴안고 있다.
+   */
+  const engine = (
+    <>
+      <HeadlessYoutubeCore {...coreProps} visibleTopInset={insets.top + SIGN_IN_HEADER_HEIGHT} />
+      {state.isSignInVisible ? (
+        <SignInOverlay topInset={insets.top} onClose={actions.closeSignIn} />
+      ) : null}
+    </>
+  );
+
+  if (sessionStatus === 'checking') {
+    return (
+      <View className="flex-1 bg-canvas">
+        <SplashScreen />
+        {engine}
+      </View>
+    );
+  }
+
+  if (sessionStatus === 'signedOut') {
+    return (
+      <View className="flex-1 bg-canvas" style={{paddingTop: insets.top}}>
+        {/* 로그인 화면이 떠 있는 동안 로그인 웹뷰가 그 위로 올라온다. */}
+        {state.isSignInVisible ? null : <SignInScreen onSignIn={actions.openSignIn} />}
+        {engine}
+      </View>
+    );
+  }
+
   return (
     <View className="flex-1 bg-canvas" style={{paddingTop: insets.top}}>
       <AppHeader
-        profile={state.profile}
+        profile={profile}
         adsBlocked={state.adsBlocked}
-        onProfilePress={() => setAccountOpen(true)}
+        onProfilePress={() => {
+          sheets.account.open();
+          actions.refreshAccounts();
+        }}
         onSignInPress={actions.openSignIn}
-        onSleepPress={() => setSleepOpen(true)}
+        onSleepPress={sheets.sleep.open}
         isSleepTimerRunning={sleep.status.isRunning || sleep.status.isWaitingForPlayback}
       />
 
@@ -255,7 +298,7 @@ export const AppShell = () => {
               onNext={actions.next}
               onPrev={actions.prev}
               onSeek={actions.seek}
-              onSwipeUp={() => setQueueOpen(true)}
+              onSwipeUp={sheets.queue.open}
               onOpenLibrary={() => handleTabSelect('LIBRARY')}
             />
           ) : tab === 'SETTINGS' ? (
@@ -287,52 +330,50 @@ export const AppShell = () => {
 
       <TabBar current={tab} bottomInset={insets.bottom} onSelect={handleTabSelect} />
 
-      {/*
-        재생 엔진. 항상 마운트된 상태를 유지해야 하므로 조건부 렌더링하지 않고
-        스타일만 바꿔 로그인 시 전면으로 끌어올린다(언마운트하면 세션이 날아간다).
-      */}
-      <HeadlessYoutubeCore {...coreProps} visibleTopInset={insets.top + SIGN_IN_HEADER_HEIGHT} />
-
-      {state.isSignInVisible ? (
-        <SignInOverlay topInset={insets.top} onClose={actions.closeSignIn} />
-      ) : null}
+      {engine}
 
       <PlaylistQueueSheet
-        visible={isQueueOpen}
+        visible={sheets.queue.isOpen}
         tracks={state.playlistTracks?.tracks ?? []}
         currentVideoId={state.track.videoId}
-        onClose={() => setQueueOpen(false)}
+        onClose={sheets.queue.close}
         onSelectTrack={handleSelectQueueTrack}
       />
 
       <PlaylistVisibilitySheet
-        visible={isVisibilityOpen}
+        visible={sheets.visibility.isOpen}
         playlists={state.playlists}
         hiddenIds={hidden.hiddenIds}
-        onClose={() => setVisibilityOpen(false)}
+        onClose={sheets.visibility.close}
         onConfirm={ids => {
           hidden.replace(ids);
-          setVisibilityOpen(false);
+          sheets.visibility.close();
         }}
       />
 
       <SleepTimerSheet
-        visible={isSleepOpen}
+        visible={sheets.sleep.isOpen}
         playlists={hidden.visible(state.playlists)}
         settings={sleep.settings}
         status={sleep.status}
-        onClose={() => setSleepOpen(false)}
+        onClose={sheets.sleep.close}
         onChange={sleep.update}
         onStart={handleSleepStart}
         onStop={sleep.stop}
       />
 
       <AccountSheet
-        visible={isAccountOpen}
-        profile={state.profile}
+        visible={sheets.account.isOpen}
+        profile={profile}
         adsBlocked={state.adsBlocked}
-        onClose={() => setAccountOpen(false)}
+        onClose={sheets.account.close}
+        accounts={state.accounts}
         onSwitchAccount={handleSwitchAccount}
+        onSelectAccount={account => {
+          sheets.account.close();
+          actions.switchAccount(account);
+        }}
+        onSignOut={handleSignOut}
       />
     </View>
   );

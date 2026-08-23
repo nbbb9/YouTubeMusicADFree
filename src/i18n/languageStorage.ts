@@ -23,8 +23,7 @@ const prefs = (): AppPreferencesModule | undefined =>
 const isResolved = (value: unknown): value is ResolvedLanguage =>
   value === 'ko' || value === 'en' || value === 'ja';
 
-const isLanguage = (value: unknown): value is Language =>
-  value === 'system' || isResolved(value);
+const isLanguage = (value: unknown): value is Language => value === 'system' || isResolved(value);
 
 /**
  * 고른 언어를 이 기기에서 읽는다.

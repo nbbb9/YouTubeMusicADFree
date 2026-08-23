@@ -5,19 +5,21 @@ import {
   EMPTY_TRACK,
   LIBRARY_TIMEOUT_MS,
   PLAYBACK_NUDGE_MS,
-  PLAYBACK_START_GRACE_MS,
   YT_ORIGIN,
 } from '@/config';
 import type {
+  AccountOption,
   Diagnostics,
   Playlist,
   PlaylistTracksPayload,
+  SessionVerdict,
   TrackState,
   UserProfile,
   YoutubeController,
 } from '@/types';
 
 import type {HeadlessYoutubeCoreProps} from './HeadlessYoutubeCore';
+import {sessionStore} from './sessionStore';
 import {AdStrategyPolicy} from './adPolicy';
 import {PlaybackStartupProfiler, formatStartupProfile} from './playbackTelemetry';
 import {AD_BLOCK_FIRST_PLAY_STRATEGY, AD_BLOCK_MANIFEST_STRATEGY} from '@/config';
@@ -29,11 +31,21 @@ import {
   updatePlaybackNotification,
 } from './playbackService';
 import {resumeWebViews} from './nativeWebView';
+import {useStartGrace} from './useStartGrace';
 
 /** 화면이 읽기만 하는 세션 상태. */
 export interface YoutubeSessionState {
   track: TrackState;
   profile: UserProfile;
+  /** 이 기기에 로그인된 계정들. 요청하기 전에는 빈 배열. */
+  accounts: AccountOption[];
+  /**
+   * 웹뷰가 내린 세션 판정. null 은 "아직 확정 전"이다.
+   *
+   * profile.isLoggedIn 과 다르다. 저쪽은 확정 전에도 false 를 들고 있으므로
+   * 화면을 가를 근거로 쓰면 안 된다.
+   */
+  sessionVerdict: SessionVerdict | null;
   playlists: Playlist[];
   isLibraryLoading: boolean;
   isSignInVisible: boolean;
@@ -64,6 +76,12 @@ export interface YoutubeSessionActions {
   refreshLibrary(): void;
   openSignIn(): void;
   closeSignIn(): void;
+  /** 로그아웃 —— 세션 쿠키를 지우고 웹뷰를 처음 상태로 되돌린다. */
+  signOut(): void;
+  /** 계정 목록을 다시 읽는다(계정 팝업을 열 때). */
+  refreshAccounts(): void;
+  /** 다른 계정으로 바꾼다. 이미 활성인 계정이면 아무 일도 하지 않는다. */
+  switchAccount(account: AccountOption): void;
 }
 
 export interface YoutubeSession {
@@ -84,7 +102,6 @@ export interface YoutubeSession {
 export function useYoutubeSession(): YoutubeSession {
   const controllerRef = useRef<YoutubeController | null>(null);
   const libraryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const startGraceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /* 웹뷰 콜백은 렌더 사이클 밖에서 오므로 최신 값을 ref 로 따로 들고 있는다. */
   const signInVisibleRef = useRef(false);
@@ -129,6 +146,9 @@ export function useYoutubeSession(): YoutubeSession {
     profilerRef.current.start(expectedVideoId, trackRef.current.videoId);
   }, []);
   const [profile, setProfile] = useState<UserProfile>(EMPTY_PROFILE);
+  /** 이 기기에 로그인된 계정들. 계정 팝업을 열 때만 채운다. */
+  const [accounts, setAccounts] = useState<AccountOption[]>([]);
+  const [sessionVerdict, setSessionVerdict] = useState<SessionVerdict | null>(null);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [isLibraryLoading, setLibraryLoading] = useState(false);
   const [isSignInVisible, setSignInVisible] = useState(false);
@@ -137,30 +157,7 @@ export function useYoutubeSession(): YoutubeSession {
   const [playlistTracks, setPlaylistTracks] = useState<PlaylistTracksPayload | null>(null);
   const [isPlaylistLoading, setPlaylistLoading] = useState(false);
 
-  /*
-   * 재생을 누른 직후의 공백을 메우는 화면 쪽 표시.
-   *
-   * 실제 준비 상태는 웹뷰(track.isLoading)가 알지만 그건 1초 감시 틱을 타고
-   * 오므로, 누른 순간부터 그때까지 화면이 조용해진다. 스스로 시한이 있어
-   * 웹뷰가 침묵해도 표시가 남지 않는다.
-   */
-  const [isStarting, setStarting] = useState(false);
-
-  const endStartGrace = useCallback(() => {
-    setStarting(false);
-    if (startGraceTimer.current) {
-      clearTimeout(startGraceTimer.current);
-      startGraceTimer.current = null;
-    }
-  }, []);
-
-  const beginStartGrace = useCallback(() => {
-    setStarting(true);
-    if (startGraceTimer.current) {
-      clearTimeout(startGraceTimer.current);
-    }
-    startGraceTimer.current = setTimeout(() => setStarting(false), PLAYBACK_START_GRACE_MS);
-  }, []);
+  const {isStarting, begin: beginStartGrace, end: endStartGrace} = useStartGrace();
 
   /*
    * 소리가 실제로 나기 시작하면 그때 표시를 걷는다.
@@ -182,15 +179,6 @@ export function useYoutubeSession(): YoutubeSession {
       endStartGrace();
     }
   }, [track, endStartGrace]);
-
-  useEffect(
-    () => () => {
-      if (startGraceTimer.current) {
-        clearTimeout(startGraceTimer.current);
-      }
-    },
-    [],
-  );
 
   /*
    * "사용자가 재생을 원하는가"는 앱이 들고 있어야 한다. 웹뷰가 보고하는 isPlaying 은
@@ -217,6 +205,14 @@ export function useYoutubeSession(): YoutubeSession {
     },
     [clearLibraryTimer],
   );
+
+  const handleSession = useCallback((verdict: SessionVerdict) => {
+    setSessionVerdict(verdict);
+  }, []);
+
+  const handleAccounts = useCallback((next: AccountOption[]) => {
+    setAccounts(next);
+  }, []);
 
   const handleProfile = useCallback((next: UserProfile) => {
     setProfile(next);
@@ -357,6 +353,40 @@ export function useYoutubeSession(): YoutubeSession {
   }, []);
 
   /*
+   * 로그아웃.
+   *
+   * 쿠키를 지우는 일은 저장소가, 페이지를 다시 세우는 일은 엔진이 맡는다.
+   * 여기서는 순서만 정한다 —— 쿠키가 지워지기 전에 새로고침하면 그 요청이
+   * 아직 살아 있는 세션으로 나가 로그인 상태가 그대로 되돌아온다.
+   */
+  const refreshAccounts = useCallback(() => {
+    controllerRef.current?.requestAccounts();
+  }, []);
+
+  /*
+   * 이미 활성인 계정을 다시 고르면 아무 일도 하지 않는다. 서버 왕복을 한 번
+   * 돌고 제자리로 오는 동안 재생이 끊기는데, 얻는 것이 없다.
+   */
+  const switchAccount = useCallback((account: AccountOption) => {
+    if (account.isSelected) {
+      return;
+    }
+    setAccounts([]);
+    controllerRef.current?.switchAccount(account.signinUrl);
+  }, []);
+
+  const signOut = useCallback(async () => {
+    await sessionStore.clearSession();
+    setProfile(EMPTY_PROFILE);
+    setAccounts([]);
+    /* 페이지를 다시 받으면 브릿지가 새 판정을 보낸다. 그때까지는 모르는 상태다. */
+    setSessionVerdict(null);
+    setPlaylists([]);
+    setPlaylistTracks(null);
+    controllerRef.current?.reload();
+  }, []);
+
+  /*
    * 페이지 이동은 반드시 렌더가 커밋된 "다음"에 해야 한다.
    * 로그인 여부에 따라 WebView 의 User-Agent 가 달라지는데, prop 이 적용되기 전에
    * 이동해 버리면 이전 UA 로 요청이 나가 구글에 차단당한다.
@@ -446,8 +476,25 @@ export function useYoutubeSession(): YoutubeSession {
       refreshLibrary,
       openSignIn,
       closeSignIn,
+      /* 화면은 끝날 때를 기다리지 않는다. 실패해도 앱이 멈추면 안 된다. */
+      signOut: () => {
+        signOut().catch(() => {});
+      },
+      refreshAccounts,
+      switchAccount,
     }),
-    [beginStartGrace, endStartGrace, beginStartupProfile, openPlaylist, refreshLibrary, openSignIn, closeSignIn],
+    [
+      beginStartGrace,
+      endStartGrace,
+      beginStartupProfile,
+      openPlaylist,
+      refreshLibrary,
+      openSignIn,
+      closeSignIn,
+      signOut,
+      refreshAccounts,
+      switchAccount,
+    ],
   );
 
   actionsRef.current = actions;
@@ -463,11 +510,15 @@ export function useYoutubeSession(): YoutubeSession {
       diagnostics,
       playlistTracks,
       isPlaylistLoading,
+      accounts,
+      sessionVerdict,
     }),
     [
       track,
       isStarting,
       profile,
+      accounts,
+      sessionVerdict,
       playlists,
       isLibraryLoading,
       isSignInVisible,
@@ -484,6 +535,8 @@ export function useYoutubeSession(): YoutubeSession {
       visible: isSignInVisible,
       onTrack: setTrack,
       onProfile: handleProfile,
+      onAccounts: handleAccounts,
+      onSession: handleSession,
       onLibrary: handleLibrary,
       onPlaylistTracks: handlePlaylistTracks,
       onAdBlocked: setAdsBlocked,
@@ -495,6 +548,8 @@ export function useYoutubeSession(): YoutubeSession {
     [
       isSignInVisible,
       handleProfile,
+      handleAccounts,
+      handleSession,
       handleLibrary,
       handlePlaylistTracks,
       handleNavigate,

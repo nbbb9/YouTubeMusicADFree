@@ -111,7 +111,12 @@ import {SleepTimerSheet} from '@/features/player/components/SleepTimerSheet';
 import {DEFAULT_SLEEP_TIMER} from '@/features/player/sleepTimerRepository';
 import type {SleepTimerSettings} from '@/features/player/sleepTimerRepository';
 
-const IDLE_STATUS = {isRunning: false, remainingMs: 0, isFading: false, isWaitingForPlayback: false};
+const IDLE_STATUS = {
+  isRunning: false,
+  remainingMs: 0,
+  isFading: false,
+  isWaitingForPlayback: false,
+};
 
 const renderSleep = (
   settings: SleepTimerSettings,
@@ -163,9 +168,8 @@ describe('SleepTimerSheet — 서서히 소리 줄이기', () => {
 
   it('분은 1분씩 오르내린다', async () => {
     const changes: SleepTimerSettings[] = [];
-    const tree = await renderSleep(
-      {...DEFAULT_SLEEP_TIMER, durationMinutes: 30},
-      next => changes.push(next),
+    const tree = await renderSleep({...DEFAULT_SLEEP_TIMER, durationMinutes: 30}, next =>
+      changes.push(next),
     );
 
     const increase = tree.root.findAll(
@@ -178,9 +182,8 @@ describe('SleepTimerSheet — 서서히 소리 줄이기', () => {
 
   it('1분 밑으로는 내려가지 않는다', async () => {
     const changes: SleepTimerSettings[] = [];
-    const tree = await renderSleep(
-      {...DEFAULT_SLEEP_TIMER, durationMinutes: 1},
-      next => changes.push(next),
+    const tree = await renderSleep({...DEFAULT_SLEEP_TIMER, durationMinutes: 1}, next =>
+      changes.push(next),
     );
 
     const decrease = tree.root.findAll(
